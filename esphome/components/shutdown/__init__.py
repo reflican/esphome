@@ -1,1 +1,2 @@
-CODEOWNERS = ['@esphome/core']
+CODEOWNERS = ["@esphome/core", "@jsuanet"]
+DOMAIN = "shutdown"

@@ -1,20 +1,40 @@
 #include "servo.h"
 #include "esphome/core/log.h"
+#include "esphome/core/hal.h"
+#include <cinttypes>
 
-namespace esphome {
-namespace servo {
+namespace esphome::servo {
 
-static const char *TAG = "servo";
+ESPHOME_LOG_TAG(TAG, "servo");
 
-uint32_t global_servo_id = 1911044085ULL;
+uint32_t global_servo_id = 1911044085ULL;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void Servo::dump_config() {
-  ESP_LOGCONFIG(TAG, "Servo:");
-  ESP_LOGCONFIG(TAG, "  Idle Level: %.1f%%", this->idle_level_ * 100.0f);
-  ESP_LOGCONFIG(TAG, "  Min Level: %.1f%%", this->min_level_ * 100.0f);
-  ESP_LOGCONFIG(TAG, "  Max Level: %.1f%%", this->max_level_ * 100.0f);
-  ESP_LOGCONFIG(TAG, "  auto detach time: %d ms", this->auto_detach_time_);
-  ESP_LOGCONFIG(TAG, "  run duration: %d ms", this->transition_length_);
+  ESP_LOGCONFIG(TAG,
+                "Servo:\n"
+                "  Idle Level: %.1f%%\n"
+                "  Min Level: %.1f%%\n"
+                "  Max Level: %.1f%%\n"
+                "  Auto-detach time: %" PRIu32 " ms\n"
+                "  Run duration: %" PRIu32 " ms",
+                this->idle_level_ * 100.0f, this->min_level_ * 100.0f, this->max_level_ * 100.0f,
+                this->auto_detach_time_, this->transition_length_);
+}
+
+void Servo::setup() {
+  float v;
+  if (this->restore_) {
+    this->rtc_ = global_preferences->make_preference<float>(global_servo_id);
+    global_servo_id++;
+    if (this->rtc_.load(&v)) {
+      this->target_value_ = v;
+      this->internal_write(v);
+      this->state_ = STATE_ATTACHED;
+      this->start_millis_ = millis();
+      return;
+    }
+  }
+  this->detach();
 }
 
 void Servo::loop() {
@@ -23,15 +43,14 @@ void Servo::loop() {
     if (millis() - this->start_millis_ > this->auto_detach_time_) {
       this->detach();
       this->start_millis_ = 0;
-      this->state_ = STATE_DETACHED;
-      ESP_LOGD(TAG, "Servo detached on auto_detach_time");
+      ESP_LOGD(TAG, "Detached on auto_detach_time");
     }
   }
   if (this->target_value_ != this->current_value_ && this->state_ == STATE_ATTACHED) {
     if (this->transition_length_) {
       float new_value;
       float travel_diff = this->target_value_ - this->source_value_;
-      uint32_t target_runtime = target_runtime = abs((int) ((travel_diff) * this->transition_length_ * 1.0f / 2.0f));
+      uint32_t target_runtime = abs((int) ((travel_diff) * this->transition_length_ * 1.0f / 2.0f));
       uint32_t current_runtime = millis() - this->start_millis_;
       float percentage_run = current_runtime * 1.0f / target_runtime * 1.0f;
       if (percentage_run > 1.0f) {
@@ -46,32 +65,44 @@ void Servo::loop() {
   if (this->target_value_ == this->current_value_ && this->state_ == STATE_ATTACHED) {
     this->state_ = STATE_TARGET_REACHED;
     this->start_millis_ = millis();  // set current stamp for potential auto_detach_time_ check
-    ESP_LOGD(TAG, "Servo reached target");
+    ESP_LOGD(TAG, "Reached target");
   }
 }
 
 void Servo::write(float value) {
   value = clamp(value, -1.0f, 1.0f);
+  if ((this->state_ == STATE_DETACHED) && (this->target_value_ == value)) {
+    this->internal_write(value);
+  } else {
+    this->save_level_(value);
+  }
   this->target_value_ = value;
   this->source_value_ = this->current_value_;
   this->state_ = STATE_ATTACHED;
   this->start_millis_ = millis();
-  ESP_LOGD(TAG, "Servo new target: %f", value);
+  ESP_LOGD(TAG, "New target: %f", value);
 }
 
 void Servo::internal_write(float value) {
   value = clamp(value, -1.0f, 1.0f);
   float level;
-  if (value < 0.0)
-    level = lerp(-value, this->idle_level_, this->min_level_);
-  else
-    level = lerp(value, this->idle_level_, this->max_level_);
-  this->output_->set_level(level);
-  if (this->target_value_ == this->current_value_) {
-    this->save_level_(level);
+  if (value < 0.0f) {
+    level = std::lerp(this->idle_level_, this->min_level_, -value);
+  } else {
+    level = std::lerp(this->idle_level_, this->max_level_, value);
   }
+  this->output_->set_level(level);
   this->current_value_ = value;
 }
 
-}  // namespace servo
-}  // namespace esphome
+void Servo::detach() {
+  this->state_ = STATE_DETACHED;
+  this->output_->set_level(0.0f);
+}
+
+void Servo::save_level_(float v) {
+  if (this->restore_)
+    this->rtc_.save(&v);
+}
+
+}  // namespace esphome::servo

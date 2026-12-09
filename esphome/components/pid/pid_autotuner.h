@@ -3,10 +3,10 @@
 #include "esphome/core/component.h"
 #include "esphome/core/optional.h"
 #include "pid_controller.h"
-#include "pid_simulator.h"
 
-namespace esphome {
-namespace pid {
+#include <vector>
+
+namespace esphome::pid {
 
 class PIDAutotuner {
  public:
@@ -28,6 +28,9 @@ class PIDAutotuner {
   bool is_finished() const { return state_ != AUTOTUNE_RUNNING; }
 
   void dump_config();
+
+  /// Name shown in log lines; must outlive the autotuner.
+  void set_autotuner_id(const LogString *id) { this->id_ = id; }
 
   void set_noiseband(float noiseband) {
     relay_function_.noiseband = noiseband;
@@ -104,7 +107,7 @@ class PIDAutotuner {
   } state_ = AUTOTUNE_RUNNING;
   float ku_;
   float pu_;
+  const LogString *id_{reinterpret_cast<const LogString *>("")};  // empty until set, like the old std::string
 };
 
-}  // namespace pid
-}  // namespace esphome
+}  // namespace esphome::pid

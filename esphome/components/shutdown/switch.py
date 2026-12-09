@@ -1,21 +1,18 @@
-import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components import switch
-from esphome.const import CONF_ID, CONF_INVERTED, CONF_ICON, ICON_POWER
+from esphome.const import ENTITY_CATEGORY_CONFIG, ICON_POWER
+from esphome.types import ConfigType
 
-shutdown_ns = cg.esphome_ns.namespace('shutdown')
-ShutdownSwitch = shutdown_ns.class_('ShutdownSwitch', switch.Switch, cg.Component)
+AUTO_LOAD = ["shutdown"]
 
-CONFIG_SCHEMA = switch.SWITCH_SCHEMA.extend({
-    cv.GenerateID(): cv.declare_id(ShutdownSwitch),
-
-    cv.Optional(CONF_INVERTED): cv.invalid("Shutdown switches do not support inverted mode!"),
-
-    cv.Optional(CONF_ICON, default=ICON_POWER): switch.icon
-}).extend(cv.COMPONENT_SCHEMA)
+CONFIG_SCHEMA = switch.switch_schema(
+    switch.ApplySwitch,
+    icon=ICON_POWER,
+    entity_category=ENTITY_CATEGORY_CONFIG,
+    block_inverted=True,
+)
 
 
-def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    yield cg.register_component(var, config)
-    yield switch.register_switch(var, config)
+async def to_code(config: ConfigType) -> None:
+    await switch.sub_switches(config).create(
+        config, None, apply="shutdown::shutdown_device()", publish="momentary"
+    )

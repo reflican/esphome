@@ -1,98 +1,60 @@
 #include "mcp23017.h"
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace mcp23017 {
+namespace esphome::mcp23017 {
 
-static const char *TAG = "mcp23017";
+ESPHOME_LOG_TAG(TAG, "mcp23017");
+
+static constexpr uint8_t IOCON_MIRROR = 0x40;  // Mirror INTA/INTB pins
+static constexpr uint8_t IOCON_ODR = 0x04;     // Open-drain output for INT pin
 
 void MCP23017::setup() {
-  ESP_LOGCONFIG(TAG, "Setting up MCP23017...");
   uint8_t iocon;
-  if (!this->read_reg_(MCP23017_IOCONA, &iocon)) {
+  if (!this->read_reg(mcp23x17_base::MCP23X17_IOCONA, &iocon)) {
     this->mark_failed();
     return;
   }
 
+  // Read current output register state
+  this->read_reg(mcp23x17_base::MCP23X17_OLATA, &this->olat_a_);
+  this->read_reg(mcp23x17_base::MCP23X17_OLATB, &this->olat_b_);
+
+  // Reset IPOL to 0x00: ESPHome handles 'inverted' in software.
+  this->write_reg(mcp23x17_base::MCP23X17_IPOLA, 0x00);
+  this->write_reg(mcp23x17_base::MCP23X17_IPOLB, 0x00);
+
+  uint8_t iocon_flags = 0;
   if (this->open_drain_ints_) {
-    // enable open-drain interrupt pins, 3.3V-safe
-    this->write_reg_(MCP23017_IOCONA, 0x04);
-    this->write_reg_(MCP23017_IOCONB, 0x04);
+    iocon_flags |= IOCON_ODR;
   }
-}
-bool MCP23017::digital_read(uint8_t pin) {
-  uint8_t bit = pin % 8;
-  uint8_t reg_addr = pin < 8 ? MCP23017_GPIOA : MCP23017_GPIOB;
-  uint8_t value = 0;
-  this->read_reg_(reg_addr, &value);
-  return value & (1 << bit);
-}
-void MCP23017::digital_write(uint8_t pin, bool value) {
-  uint8_t reg_addr = pin < 8 ? MCP23017_OLATA : MCP23017_OLATB;
-  this->update_reg_(pin, value, reg_addr);
-}
-void MCP23017::pin_mode(uint8_t pin, uint8_t mode) {
-  uint8_t iodir = pin < 8 ? MCP23017_IODIRA : MCP23017_IODIRB;
-  uint8_t gppu = pin < 8 ? MCP23017_GPPUA : MCP23017_GPPUB;
-  switch (mode) {
-    case MCP23017_INPUT:
-      this->update_reg_(pin, true, iodir);
-      break;
-    case MCP23017_INPUT_PULLUP:
-      this->update_reg_(pin, true, iodir);
-      this->update_reg_(pin, true, gppu);
-      break;
-    case MCP23017_OUTPUT:
-      this->update_reg_(pin, false, iodir);
-      break;
-    default:
-      break;
+  if (this->interrupt_pin_ != nullptr) {
+    // Mirror INTA/INTB so either pin fires for changes on any port
+    iocon_flags |= IOCON_MIRROR;
   }
+  if (iocon_flags != 0) {
+    this->write_reg(mcp23x17_base::MCP23X17_IOCONA, iocon | iocon_flags);
+    this->write_reg(mcp23x17_base::MCP23X17_IOCONB, iocon | iocon_flags);
+  }
+
+  this->setup_interrupt_pin_();
 }
-float MCP23017::get_setup_priority() const { return setup_priority::IO; }
-bool MCP23017::read_reg_(uint8_t reg, uint8_t *value) {
+
+void MCP23017::dump_config() {
+  ESP_LOGCONFIG(TAG, "MCP23017:");
+  LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
+}
+
+bool MCP23017::read_reg(uint8_t reg, uint8_t *value) {
   if (this->is_failed())
     return false;
 
   return this->read_byte(reg, value);
 }
-bool MCP23017::write_reg_(uint8_t reg, uint8_t value) {
+bool MCP23017::write_reg(uint8_t reg, uint8_t value) {
   if (this->is_failed())
     return false;
 
   return this->write_byte(reg, value);
 }
-void MCP23017::update_reg_(uint8_t pin, bool pin_value, uint8_t reg_addr) {
-  uint8_t bit = pin % 8;
-  uint8_t reg_value = 0;
-  if (reg_addr == MCP23017_OLATA) {
-    reg_value = this->olat_a_;
-  } else if (reg_addr == MCP23017_OLATB) {
-    reg_value = this->olat_b_;
-  } else {
-    this->read_reg_(reg_addr, &reg_value);
-  }
 
-  if (pin_value)
-    reg_value |= 1 << bit;
-  else
-    reg_value &= ~(1 << bit);
-
-  this->write_reg_(reg_addr, reg_value);
-
-  if (reg_addr == MCP23017_OLATA) {
-    this->olat_a_ = reg_value;
-  } else if (reg_addr == MCP23017_OLATB) {
-    this->olat_b_ = reg_value;
-  }
-}
-
-MCP23017GPIOPin::MCP23017GPIOPin(MCP23017 *parent, uint8_t pin, uint8_t mode, bool inverted)
-    : GPIOPin(pin, mode, inverted), parent_(parent) {}
-void MCP23017GPIOPin::setup() { this->pin_mode(this->mode_); }
-void MCP23017GPIOPin::pin_mode(uint8_t mode) { this->parent_->pin_mode(this->pin_, mode); }
-bool MCP23017GPIOPin::digital_read() { return this->parent_->digital_read(this->pin_) != this->inverted_; }
-void MCP23017GPIOPin::digital_write(bool value) { this->parent_->digital_write(this->pin_, value != this->inverted_); }
-
-}  // namespace mcp23017
-}  // namespace esphome
+}  // namespace esphome::mcp23017

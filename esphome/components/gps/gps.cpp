@@ -1,48 +1,81 @@
 #include "gps.h"
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace gps {
+namespace esphome::gps {
 
-static const char *TAG = "gps";
+ESPHOME_LOG_TAG(TAG, "gps");
 
 TinyGPSPlus &GPSListener::get_tiny_gps() { return this->parent_->get_tiny_gps(); }
 
+void GPS::dump_config() {
+  ESP_LOGCONFIG(TAG, "GPS:");
+  LOG_SENSOR("  ", "Latitude", this->latitude_sensor_);
+  LOG_SENSOR("  ", "Longitude", this->longitude_sensor_);
+  LOG_SENSOR("  ", "Speed", this->speed_sensor_);
+  LOG_SENSOR("  ", "Course", this->course_sensor_);
+  LOG_SENSOR("  ", "Altitude", this->altitude_sensor_);
+  LOG_SENSOR("  ", "Satellites", this->satellites_sensor_);
+  LOG_SENSOR("  ", "HDOP", this->hdop_sensor_);
+}
+
+void GPS::update() {
+  PUBLISH_STATE(this->latitude_sensor_, this->latitude_);
+
+  PUBLISH_STATE(this->longitude_sensor_, this->longitude_);
+
+  PUBLISH_STATE(this->speed_sensor_, this->speed_);
+
+  PUBLISH_STATE(this->course_sensor_, this->course_);
+
+  PUBLISH_STATE(this->altitude_sensor_, this->altitude_);
+
+  PUBLISH_STATE(this->satellites_sensor_, this->satellites_);
+
+  PUBLISH_STATE(this->hdop_sensor_, this->hdop_);
+}
+
 void GPS::loop() {
-  while (this->available() && !this->has_time_) {
-    if (this->tiny_gps_.encode(this->read())) {
-      if (tiny_gps_.location.isUpdated()) {
-        ESP_LOGD(TAG, "Location:");
-        ESP_LOGD(TAG, "  Lat: %f", tiny_gps_.location.lat());
-        ESP_LOGD(TAG, "  Lon: %f", tiny_gps_.location.lng());
-      }
-
-      if (tiny_gps_.speed.isUpdated()) {
-        ESP_LOGD(TAG, "Speed:");
-        ESP_LOGD(TAG, "  %f km/h", tiny_gps_.speed.kmph());
-      }
-      if (tiny_gps_.course.isUpdated()) {
-        ESP_LOGD(TAG, "Course:");
-        ESP_LOGD(TAG, "  %f °", tiny_gps_.course.deg());
-      }
-      if (tiny_gps_.altitude.isUpdated()) {
-        ESP_LOGD(TAG, "Altitude:");
-        ESP_LOGD(TAG, "  %f m", tiny_gps_.altitude.meters());
-      }
-      if (tiny_gps_.satellites.isUpdated()) {
-        ESP_LOGD(TAG, "Satellites:");
-        ESP_LOGD(TAG, "  %d", tiny_gps_.satellites.value());
-      }
-      if (tiny_gps_.satellites.isUpdated()) {
-        ESP_LOGD(TAG, "HDOP:");
-        ESP_LOGD(TAG, "  %.2f", tiny_gps_.hdop.hdop());
-      }
-
-      for (auto *listener : this->listeners_)
-        listener->on_update(this->tiny_gps_);
+  while (this->available() > 0 && !this->has_time_) {
+    if (!this->tiny_gps_.encode(this->read())) {
+      continue;
     }
+    if (this->tiny_gps_.location.isUpdated()) {
+      this->latitude_ = this->tiny_gps_.location.lat();
+      this->longitude_ = this->tiny_gps_.location.lng();
+      ESP_LOGV(TAG, "Latitude, Longitude: %.6f°, %.6f°", this->latitude_, this->longitude_);
+    }
+
+    if (this->tiny_gps_.speed.isUpdated()) {
+      this->speed_ = this->tiny_gps_.speed.kmph();
+      ESP_LOGV(TAG, "Speed: %.3f km/h", this->speed_);
+    }
+
+    if (this->tiny_gps_.course.isUpdated()) {
+      this->course_ = this->tiny_gps_.course.deg();
+      ESP_LOGV(TAG, "Course: %.2f°", this->course_);
+    }
+
+    if (this->tiny_gps_.altitude.isUpdated()) {
+      this->altitude_ = this->tiny_gps_.altitude.meters();
+      ESP_LOGV(TAG, "Altitude: %.2f m", this->altitude_);
+    }
+
+    if (this->tiny_gps_.satellites.isUpdated()) {
+      this->satellites_ = this->tiny_gps_.satellites.value();
+      ESP_LOGV(TAG, "Satellites: %d", this->satellites_);
+    }
+
+    if (this->tiny_gps_.hdop.isUpdated()) {
+      this->hdop_ = this->tiny_gps_.hdop.hdop();
+      ESP_LOGV(TAG, "HDOP: %.3f", this->hdop_);
+    }
+
+#ifdef GPS_LISTENER_COUNT
+    for (auto *listener : this->listeners_) {
+      listener->on_update(this->tiny_gps_);
+    }
+#endif
   }
 }
 
-}  // namespace gps
-}  // namespace esphome
+}  // namespace esphome::gps

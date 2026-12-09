@@ -1,77 +1,137 @@
+from esphome import automation, pins
 import esphome.codegen as cg
+from esphome.components import i2c, key_provider
+from esphome.components.const import CONF_KEYS
 import esphome.config_validation as cv
-from esphome import pins
-from esphome.components import i2c
-from esphome.const import CONF_ID, CONF_NUMBER, CONF_MODE, CONF_INVERTED
+from esphome.const import (
+    CONF_INPUT,
+    CONF_ON_KEY,
+    CONF_OPEN_DRAIN,
+    CONF_OUTPUT,
+    CONF_PULLDOWN,
+    CONF_PULLUP,
+    CONF_TRIGGER_ID,
+)
+from esphome.cpp_generator import MockObj
+from esphome.types import ConfigType
 
-CONF_KEYPAD = 'keypad'
-CONF_KEY_ROWS = 'key_rows'
-CONF_KEY_COLUMNS = 'key_columns'
-CONF_SLEEP_TIME = 'sleep_time'
-CONF_SCAN_TIME = 'scan_time'
-CONF_DEBOUNCE_TIME = 'debounce_time'
+CONF_KEYPAD = "keypad"
+CONF_KEY_ROWS = "key_rows"
+CONF_KEY_COLUMNS = "key_columns"
+CONF_SLEEP_TIME = "sleep_time"
+CONF_SCAN_TIME = "scan_time"
+CONF_DEBOUNCE_TIME = "debounce_time"
+CONF_SX1509_ID = "sx1509_id"
 
-DEPENDENCIES = ['i2c']
+AUTO_LOAD = ["key_provider", "gpio_expander"]
+DEPENDENCIES = ["i2c"]
+DOMAIN = "sx1509"
 MULTI_CONF = True
 
-sx1509_ns = cg.esphome_ns.namespace('sx1509')
-SX1509GPIOMode = sx1509_ns.enum('SX1509GPIOMode')
-SX1509_GPIO_MODES = {
-    'INPUT': SX1509GPIOMode.SX1509_INPUT,
-    'INPUT_PULLUP': SX1509GPIOMode.SX1509_INPUT_PULLUP,
-    'OUTPUT': SX1509GPIOMode.SX1509_OUTPUT
-}
+sx1509_ns = cg.esphome_ns.namespace("sx1509")
 
-SX1509Component = sx1509_ns.class_('SX1509Component', cg.Component, i2c.I2CDevice)
-SX1509GPIOPin = sx1509_ns.class_('SX1509GPIOPin', cg.GPIOPin)
-
-KEYPAD_SCHEMA = cv.Schema({
-    cv.Required(CONF_KEY_ROWS): cv.int_range(min=1, max=8),
-    cv.Required(CONF_KEY_COLUMNS): cv.int_range(min=1, max=8),
-    cv.Optional(CONF_SLEEP_TIME): cv.int_range(min=128, max=8192),
-    cv.Optional(CONF_SCAN_TIME): cv.int_range(min=1, max=128),
-    cv.Optional(CONF_DEBOUNCE_TIME): cv.int_range(min=1, max=64),
-})
-
-CONFIG_SCHEMA = cv.Schema({
-    cv.GenerateID(): cv.declare_id(SX1509Component),
-    cv.Optional(CONF_KEYPAD): cv.Schema(KEYPAD_SCHEMA),
-}).extend(cv.COMPONENT_SCHEMA).extend(i2c.i2c_device_schema(0x3E))
+SX1509Component = sx1509_ns.class_(
+    "SX1509Component", cg.Component, i2c.I2CDevice, key_provider.KeyProvider
+)
+SX1509GPIOPin = sx1509_ns.class_("SX1509GPIOPin", cg.GPIOPin)
+SX1509KeyTrigger = sx1509_ns.class_(
+    "SX1509KeyTrigger", automation.Trigger.template(cg.uint8)
+)
 
 
-def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    yield cg.register_component(var, config)
-    yield i2c.register_i2c_device(var, config)
-    if CONF_KEYPAD in config:
-        keypad = config[CONF_KEYPAD]
-        cg.add(var.set_rows_cols(keypad[CONF_KEY_ROWS], keypad[CONF_KEY_COLUMNS]))
-        if CONF_SLEEP_TIME in keypad and CONF_SCAN_TIME in keypad and CONF_DEBOUNCE_TIME in keypad:
-            cg.add(var.set_sleep_time(keypad[CONF_SLEEP_TIME]))
-            cg.add(var.set_scan_time(keypad[CONF_SCAN_TIME]))
-            cg.add(var.set_debounce_time(keypad[CONF_DEBOUNCE_TIME]))
+def check_keys(config: ConfigType) -> ConfigType:
+    for ch in config.get(CONF_KEYS, ""):
+        if not ch.isascii():
+            # Each key is reported as one byte, so only ASCII characters can be key codes
+            raise cv.Invalid(f"Key code {ch!r} is not an ASCII character")
+    if (
+        CONF_KEYS in config
+        and len(config[CONF_KEYS]) != config[CONF_KEY_ROWS] * config[CONF_KEY_COLUMNS]
+    ):
+        raise cv.Invalid(
+            "The number of key codes must equal the number of rows * columns"
+        )
+    return config
 
 
-CONF_SX1509 = 'sx1509'
-CONF_SX1509_ID = 'sx1509_id'
+KEYPAD_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.Required(CONF_KEY_ROWS): cv.int_range(min=2, max=8),
+            cv.Required(CONF_KEY_COLUMNS): cv.int_range(min=1, max=8),
+            cv.Optional(CONF_SLEEP_TIME): cv.int_range(min=128, max=8192),
+            cv.Optional(CONF_SCAN_TIME): cv.int_range(min=1, max=128),
+            cv.Optional(CONF_DEBOUNCE_TIME): cv.int_range(min=1, max=64),
+            cv.Optional(CONF_KEYS): cv.string,
+            cv.Optional(CONF_ON_KEY): automation.validate_automation(
+                {
+                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(SX1509KeyTrigger),
+                }
+            ),
+        }
+    ),
+    check_keys,
+)
 
-SX1509_OUTPUT_PIN_SCHEMA = cv.Schema({
-    cv.Required(CONF_SX1509): cv.use_id(SX1509Component),
-    cv.Required(CONF_NUMBER): cv.int_,
-    cv.Optional(CONF_MODE, default="OUTPUT"): cv.enum(SX1509_GPIO_MODES, upper=True),
-    cv.Optional(CONF_INVERTED, default=False): cv.boolean,
-})
-SX1509_INPUT_PIN_SCHEMA = cv.Schema({
-    cv.Required(CONF_SX1509): cv.use_id(SX1509Component),
-    cv.Required(CONF_NUMBER): cv.int_,
-    cv.Optional(CONF_MODE, default="INPUT"): cv.enum(SX1509_GPIO_MODES, upper=True),
-    cv.Optional(CONF_INVERTED, default=False): cv.boolean,
-})
+CONFIG_SCHEMA = (
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.declare_id(SX1509Component),
+            cv.Optional(CONF_KEYPAD): cv.Schema(KEYPAD_SCHEMA),
+        }
+    )
+    .extend(cv.COMPONENT_SCHEMA)
+    .extend(i2c.i2c_device_schema(0x3E))
+)
 
 
-@pins.PIN_SCHEMA_REGISTRY.register(CONF_SX1509,
-                                   (SX1509_OUTPUT_PIN_SCHEMA, SX1509_INPUT_PIN_SCHEMA))
-def sx1509_pin_to_code(config):
-    parent = yield cg.get_variable(config[CONF_SX1509])
-    yield SX1509GPIOPin.new(parent, config[CONF_NUMBER], config[CONF_MODE],
-                            config[CONF_INVERTED])
+async def to_code(config: ConfigType) -> None:
+    var = await i2c.new_i2c_component(config)
+    if conf := config.get(CONF_KEYPAD):
+        cg.add(var.set_rows_cols(conf[CONF_KEY_ROWS], conf[CONF_KEY_COLUMNS]))
+        if (
+            CONF_SLEEP_TIME in conf
+            and CONF_SCAN_TIME in conf
+            and CONF_DEBOUNCE_TIME in conf
+        ):
+            cg.add(var.set_sleep_time(conf[CONF_SLEEP_TIME]))
+            cg.add(var.set_scan_time(conf[CONF_SCAN_TIME]))
+            cg.add(var.set_debounce_time(conf[CONF_DEBOUNCE_TIME]))
+        if (keys := conf.get(CONF_KEYS)) is not None:
+            table = cg.shared_progmem_array(
+                "sx1509_keys", cg.uint8, list(keys.encode())
+            )
+            cg.add(var.set_keys(table))
+        for tconf in conf.get(CONF_ON_KEY, []):
+            trigger = cg.new_Pvariable(tconf[CONF_TRIGGER_ID])
+            cg.add(var.register_key_trigger(trigger))
+            await automation.build_automation(trigger, [(cg.uint8, "x")], tconf)
+
+
+def validate_mode(value: ConfigType) -> ConfigType:
+    pins.gpio_validate_input_xor_output_pullup(value)
+    if value[CONF_PULLDOWN] and not value[CONF_INPUT]:
+        raise cv.Invalid("Pulldown only available with input")
+    if value[CONF_PULLUP] and value[CONF_PULLDOWN]:
+        raise cv.Invalid("Can only have one of pullup or pulldown")
+    if value[CONF_OPEN_DRAIN] and not value[CONF_OUTPUT]:
+        raise cv.Invalid("Open drain available only with output")
+    return value
+
+
+CONF_SX1509 = "sx1509"
+SX1509_PIN_SCHEMA = pins.gpio_base_schema(
+    SX1509GPIOPin,
+    cv.int_range(min=0, max=15),
+    modes=[CONF_INPUT, CONF_PULLUP, CONF_PULLDOWN, CONF_OUTPUT, CONF_OPEN_DRAIN],
+    mode_validator=validate_mode,
+).extend(
+    {
+        cv.Required(CONF_SX1509): pins.use_id_or_address(SX1509Component),
+    }
+)
+
+
+@pins.PIN_SCHEMA_REGISTRY.register(CONF_SX1509, SX1509_PIN_SCHEMA)
+async def sx1509_pin_to_code(config: ConfigType) -> MockObj:
+    return await pins.new_parented_pin(config, CONF_SX1509)

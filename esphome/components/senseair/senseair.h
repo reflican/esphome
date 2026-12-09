@@ -4,23 +4,34 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/uart/uart.h"
 
-namespace esphome {
-namespace senseair {
+namespace esphome::senseair {
 
-class SenseAirComponent : public PollingComponent, public uart::UARTDevice {
+enum SenseAirStatus : uint8_t {
+  FATAL_ERROR = 1 << 0,
+  OFFSET_ERROR = 1 << 1,
+  ALGORITHM_ERROR = 1 << 2,
+  OUTPUT_ERROR = 1 << 3,
+  SELF_DIAGNOSTIC_ERROR = 1 << 4,
+  OUT_OF_RANGE_ERROR = 1 << 5,
+  MEMORY_ERROR = 1 << 6,
+  RESERVED = 1 << 7
+};
+
+class SenseAirComponent final : public PollingComponent, public uart::UARTDevice {
+  SUB_SENSOR(co2)
+
  public:
-  float get_setup_priority() const override { return setup_priority::DATA; }
-  void set_co2_sensor(sensor::Sensor *co2_sensor) { co2_sensor_ = co2_sensor; }
-
   void update() override;
   void dump_config() override;
 
- protected:
-  uint16_t senseair_checksum_(uint8_t *ptr, uint8_t length);
-  bool senseair_write_command_(const uint8_t *command, uint8_t *response);
+  void background_calibration();
+  void background_calibration_result();
+  void abc_get_period();
+  void abc_enable();
+  void abc_disable();
 
-  sensor::Sensor *co2_sensor_{nullptr};
+ protected:
+  bool senseair_write_command_(const uint8_t *command, uint8_t *response, uint8_t response_length);
 };
 
-}  // namespace senseair
-}  // namespace esphome
+}  // namespace esphome::senseair

@@ -1,45 +1,51 @@
-import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome import pins
+import esphome.codegen as cg
 from esphome.components import switch
-from esphome.const import CONF_ID, CONF_INTERLOCK, CONF_PIN, CONF_RESTORE_MODE
+import esphome.config_validation as cv
+from esphome.const import CONF_INTERLOCK, CONF_PIN
+from esphome.types import ConfigType
+
 from .. import gpio_ns
 
-GPIOSwitch = gpio_ns.class_('GPIOSwitch', switch.Switch, cg.Component)
-GPIOSwitchRestoreMode = gpio_ns.enum('GPIOSwitchRestoreMode')
+GPIOSwitch = gpio_ns.class_("GPIOSwitch", switch.Switch, cg.Component)
 
-RESTORE_MODES = {
-    'RESTORE_DEFAULT_OFF': GPIOSwitchRestoreMode.GPIO_SWITCH_RESTORE_DEFAULT_OFF,
-    'RESTORE_DEFAULT_ON': GPIOSwitchRestoreMode.GPIO_SWITCH_RESTORE_DEFAULT_ON,
-    'ALWAYS_OFF': GPIOSwitchRestoreMode.GPIO_SWITCH_ALWAYS_OFF,
-    'ALWAYS_ON': GPIOSwitchRestoreMode.GPIO_SWITCH_ALWAYS_ON,
-}
+CONF_INTERLOCK_WAIT_TIME = "interlock_wait_time"
+CONFIG_SCHEMA = (
+    switch.switch_schema(GPIOSwitch)
+    .extend(
+        {
+            cv.Required(CONF_PIN): pins.gpio_output_pin_schema,
+            cv.Optional(
+                CONF_INTERLOCK, visibility=cv.Visibility.ADVANCED
+            ): cv.ensure_list(cv.use_id(switch.Switch)),
+            cv.Optional(
+                CONF_INTERLOCK_WAIT_TIME,
+                default="0ms",
+                visibility=cv.Visibility.ADVANCED,
+            ): cv.positive_time_period_milliseconds,
+        }
+    )
+    .extend(cv.COMPONENT_SCHEMA)
+)
 
-CONF_INTERLOCK_WAIT_TIME = 'interlock_wait_time'
-CONFIG_SCHEMA = switch.SWITCH_SCHEMA.extend({
-    cv.GenerateID(): cv.declare_id(GPIOSwitch),
-    cv.Required(CONF_PIN): pins.gpio_output_pin_schema,
-    cv.Optional(CONF_RESTORE_MODE, default='RESTORE_DEFAULT_OFF'):
-        cv.enum(RESTORE_MODES, upper=True, space='_'),
-    cv.Optional(CONF_INTERLOCK): cv.ensure_list(cv.use_id(switch.Switch)),
-    cv.Optional(CONF_INTERLOCK_WAIT_TIME, default='0ms'): cv.positive_time_period_milliseconds,
-}).extend(cv.COMPONENT_SCHEMA)
 
+async def to_code(config: ConfigType) -> None:
+    var = await switch.new_switch(config)
+    await cg.register_component(var, config)
 
-def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    yield cg.register_component(var, config)
-    yield switch.register_switch(var, config)
+    await cg.add_pin(var.set_pin, config[CONF_PIN])
 
-    pin = yield cg.gpio_pin_expression(config[CONF_PIN])
-    cg.add(var.set_pin(pin))
-
-    cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))
-
-    if CONF_INTERLOCK in config:
-        interlock = []
-        for it in config[CONF_INTERLOCK]:
-            lock = yield cg.get_variable(it)
-            interlock.append(lock)
-        cg.add(var.set_interlock(interlock))
+    if (interlock := config.get(CONF_INTERLOCK)) is not None:
+        cg.add_define("USE_GPIO_SWITCH_INTERLOCK")
+        locks = [await cg.get_variable(it) for it in interlock]
+        # The group's table lists this switch too, so every member shares one table.
+        group = sorted({str(s): s for s in (var, *locks)}.values(), key=str)
+        if len(group) > 1:
+            table = cg.shared_progmem_array(
+                "gpio_interlock",
+                switch.Switch.operator("ptr"),
+                cg.ArrayInitializer(*group),
+                constexpr=False,
+            )
+            cg.add(var.set_interlock(table, len(group)))
         cg.add(var.set_interlock_wait_time(config[CONF_INTERLOCK_WAIT_TIME]))

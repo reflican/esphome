@@ -1,229 +1,200 @@
 #include "fujitsu_general.h"
 
-namespace esphome {
-namespace fujitsu_general {
+namespace esphome::fujitsu_general {
 
-static const char *TAG = "fujitsu_general.climate";
+ESPHOME_LOG_TAG(TAG, "fujitsu_general.climate");
 
-// Control packet
-const uint16_t FUJITSU_GENERAL_STATE_LENGTH = 16;
+// Common header
+constexpr uint8_t FUJITSU_GENERAL_COMMON_LENGTH = 6;
+constexpr uint8_t FUJITSU_GENERAL_COMMON_BYTE0 = 0x14;
+constexpr uint8_t FUJITSU_GENERAL_COMMON_BYTE1 = 0x63;
+constexpr uint8_t FUJITSU_GENERAL_COMMON_BYTE2 = 0x00;
+constexpr uint8_t FUJITSU_GENERAL_COMMON_BYTE3 = 0x10;
+constexpr uint8_t FUJITSU_GENERAL_COMMON_BYTE4 = 0x10;
+constexpr uint8_t FUJITSU_GENERAL_MESSAGE_TYPE_BYTE = 5;
 
-const uint8_t FUJITSU_GENERAL_BASE_BYTE0 = 0x14;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE1 = 0x63;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE2 = 0x00;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE3 = 0x10;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE4 = 0x10;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE5 = 0xFE;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE6 = 0x09;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE7 = 0x30;
+// State message - temp & fan etc.
+constexpr uint8_t FUJITSU_GENERAL_STATE_MESSAGE_LENGTH = 16;
+constexpr uint8_t FUJITSU_GENERAL_MESSAGE_TYPE_STATE = 0xFE;
 
-// Temperature and POWER ON
-const uint8_t FUJITSU_GENERAL_POWER_ON_MASK_BYTE8 = 0b00000001;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE8 = 0x40;
+// Util messages - off & eco etc.
+constexpr uint8_t FUJITSU_GENERAL_UTIL_MESSAGE_LENGTH = 7;
+// Turns the unit off; a util message, but transmit_state() owns it because it changes the climate state
+constexpr uint8_t FUJITSU_GENERAL_MESSAGE_TYPE_OFF = 0x02;
+
+// State header
+constexpr uint8_t FUJITSU_GENERAL_STATE_HEADER_BYTE0 = 0x09;
+constexpr uint8_t FUJITSU_GENERAL_STATE_HEADER_BYTE1 = 0x30;
+
+// State footer
+constexpr uint8_t FUJITSU_GENERAL_STATE_FOOTER_BYTE0 = 0x20;
+
+// Power on
+constexpr uint8_t FUJITSU_GENERAL_POWER_OFF = 0x00;
+constexpr uint8_t FUJITSU_GENERAL_POWER_ON = 0x01;
 
 // Mode
-const uint8_t FUJITSU_GENERAL_MODE_AUTO_BYTE9 = 0x00;
-const uint8_t FUJITSU_GENERAL_MODE_HEAT_BYTE9 = 0x04;
-const uint8_t FUJITSU_GENERAL_MODE_COOL_BYTE9 = 0x01;
-const uint8_t FUJITSU_GENERAL_MODE_DRY_BYTE9 = 0x02;
-const uint8_t FUJITSU_GENERAL_MODE_FAN_BYTE9 = 0x03;
-const uint8_t FUJITSU_GENERAL_MODE_10C_BYTE9 = 0x0B;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE9 = 0x01;
+// Bit 3 is the clean flag, which is also 10 degree heat on the ARRAH2E and ARREW4E remotes.
+constexpr uint8_t FUJITSU_GENERAL_MODE_MASK = 0b0111;
+constexpr uint8_t FUJITSU_GENERAL_CLEAN_BIT = 0b1000;
+constexpr uint8_t FUJITSU_GENERAL_MODE_AUTO = 0x00;
+constexpr uint8_t FUJITSU_GENERAL_MODE_COOL = 0x01;
+constexpr uint8_t FUJITSU_GENERAL_MODE_DRY = 0x02;
+constexpr uint8_t FUJITSU_GENERAL_MODE_FAN = 0x03;
+constexpr uint8_t FUJITSU_GENERAL_MODE_HEAT = 0x04;
 
-// Fan speed and swing
-const uint8_t FUJITSU_GENERAL_FAN_AUTO_BYTE10 = 0x00;
-const uint8_t FUJITSU_GENERAL_FAN_HIGH_BYTE10 = 0x01;
-const uint8_t FUJITSU_GENERAL_FAN_MEDIUM_BYTE10 = 0x02;
-const uint8_t FUJITSU_GENERAL_FAN_LOW_BYTE10 = 0x03;
-const uint8_t FUJITSU_GENERAL_FAN_SILENT_BYTE10 = 0x04;
-const uint8_t FUJITSU_GENERAL_SWING_NONE_BYTE10 = 0x00;
-const uint8_t FUJITSU_GENERAL_SWING_VERTICAL_BYTE10 = 0x01;
-const uint8_t FUJITSU_GENERAL_SWING_HORIZONTAL_BYTE10 = 0x02;
-const uint8_t FUJITSU_GENERAL_SWING_BOTH_BYTE10 = 0x03;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE10 = 0x00;
+// Swing
+constexpr uint8_t FUJITSU_GENERAL_SWING_MASK = 0b0011;
+constexpr uint8_t FUJITSU_GENERAL_SWING_NONE = 0x00;
+constexpr uint8_t FUJITSU_GENERAL_SWING_VERTICAL = 0x01;
+constexpr uint8_t FUJITSU_GENERAL_SWING_HORIZONTAL = 0x02;
+constexpr uint8_t FUJITSU_GENERAL_SWING_BOTH = 0x03;
 
-const uint8_t FUJITSU_GENERAL_BASE_BYTE11 = 0x00;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE12 = 0x00;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE13 = 0x00;
+// Fan
+constexpr uint8_t FUJITSU_GENERAL_FAN_MASK = 0b0111;
+constexpr uint8_t FUJITSU_GENERAL_FAN_AUTO = 0x00;
+constexpr uint8_t FUJITSU_GENERAL_FAN_HIGH = 0x01;
+constexpr uint8_t FUJITSU_GENERAL_FAN_MEDIUM = 0x02;
+constexpr uint8_t FUJITSU_GENERAL_FAN_LOW = 0x03;
+constexpr uint8_t FUJITSU_GENERAL_FAN_SILENT = 0x04;
 
-// Outdoor Unit Low Noise
-const uint8_t FUJITSU_GENERAL_OUTDOOR_UNIT_LOW_NOISE_BYTE14 = 0xA0;
-const uint8_t FUJITSU_GENERAL_BASE_BYTE14 = 0x20;
+// TODO Outdoor Unit Low Noise
+// const uint8_t FUJITSU_GENERAL_OUTDOOR_UNIT_LOW_NOISE_BYTE14 = 0xA0;
+// const uint8_t FUJITSU_GENERAL_STATE_BYTE14 = 0x20;
 
-// CRC
-const uint8_t FUJITSU_GENERAL_BASE_BYTE15 = 0x6F;
+constexpr uint16_t FUJITSU_GENERAL_HEADER_MARK = 3300;
+constexpr uint16_t FUJITSU_GENERAL_HEADER_SPACE = 1600;
 
-// Power off packet is specific
-const uint16_t FUJITSU_GENERAL_OFF_LENGTH = 7;
+static constexpr remote_base::BitTimings FUJITSU_GENERAL_BIT_TIMINGS{
+    .bit_mark = 420, .one_space = 1200, .zero_space = 420};
 
-const uint8_t FUJITSU_GENERAL_OFF_BYTE0 = FUJITSU_GENERAL_BASE_BYTE0;
-const uint8_t FUJITSU_GENERAL_OFF_BYTE1 = FUJITSU_GENERAL_BASE_BYTE1;
-const uint8_t FUJITSU_GENERAL_OFF_BYTE2 = FUJITSU_GENERAL_BASE_BYTE2;
-const uint8_t FUJITSU_GENERAL_OFF_BYTE3 = FUJITSU_GENERAL_BASE_BYTE3;
-const uint8_t FUJITSU_GENERAL_OFF_BYTE4 = FUJITSU_GENERAL_BASE_BYTE4;
-const uint8_t FUJITSU_GENERAL_OFF_BYTE5 = 0x02;
-const uint8_t FUJITSU_GENERAL_OFF_BYTE6 = 0xFD;
+constexpr uint16_t FUJITSU_GENERAL_TRL_MARK = 420;
+constexpr uint16_t FUJITSU_GENERAL_TRL_SPACE = 8000;
 
-const uint8_t FUJITSU_GENERAL_TEMP_MAX = 30;  // Celsius
-const uint8_t FUJITSU_GENERAL_TEMP_MIN = 16;  // Celsius
-
-const uint16_t FUJITSU_GENERAL_HEADER_MARK = 3300;
-const uint16_t FUJITSU_GENERAL_HEADER_SPACE = 1600;
-const uint16_t FUJITSU_GENERAL_BIT_MARK = 420;
-const uint16_t FUJITSU_GENERAL_ONE_SPACE = 1200;
-const uint16_t FUJITSU_GENERAL_ZERO_SPACE = 420;
-const uint16_t FUJITSU_GENERAL_TRL_MARK = 420;
-const uint16_t FUJITSU_GENERAL_TRL_SPACE = 8000;
-
-const uint32_t FUJITSU_GENERAL_CARRIER_FREQUENCY = 38000;
-
-FujitsuGeneralClimate::FujitsuGeneralClimate()
-    : ClimateIR(
-          FUJITSU_GENERAL_TEMP_MIN, FUJITSU_GENERAL_TEMP_MAX, 1.0f, true, true,
-          {climate::CLIMATE_FAN_AUTO, climate::CLIMATE_FAN_LOW, climate::CLIMATE_FAN_MEDIUM, climate::CLIMATE_FAN_HIGH},
-          {climate::CLIMATE_SWING_OFF, climate::CLIMATE_SWING_VERTICAL, climate::CLIMATE_SWING_HORIZONTAL,
-           climate::CLIMATE_SWING_BOTH}) {}
+constexpr uint32_t FUJITSU_GENERAL_CARRIER_FREQUENCY = 38000;
 
 void FujitsuGeneralClimate::transmit_state() {
   if (this->mode == climate::CLIMATE_MODE_OFF) {
-    this->transmit_off_();
+    ESP_LOGV(TAG, "Transmit off");
+    this->transmit_util(FUJITSU_GENERAL_MESSAGE_TYPE_OFF);
+    this->power_ = false;
     return;
   }
-  uint8_t remote_state[FUJITSU_GENERAL_STATE_LENGTH] = {0};
 
-  remote_state[0] = FUJITSU_GENERAL_BASE_BYTE0;
-  remote_state[1] = FUJITSU_GENERAL_BASE_BYTE1;
-  remote_state[2] = FUJITSU_GENERAL_BASE_BYTE2;
-  remote_state[3] = FUJITSU_GENERAL_BASE_BYTE3;
-  remote_state[4] = FUJITSU_GENERAL_BASE_BYTE4;
-  remote_state[5] = FUJITSU_GENERAL_BASE_BYTE5;
-  remote_state[6] = FUJITSU_GENERAL_BASE_BYTE6;
-  remote_state[7] = FUJITSU_GENERAL_BASE_BYTE7;
-  remote_state[8] = FUJITSU_GENERAL_BASE_BYTE8;
-  remote_state[9] = FUJITSU_GENERAL_BASE_BYTE9;
-  remote_state[10] = FUJITSU_GENERAL_BASE_BYTE10;
-  remote_state[11] = FUJITSU_GENERAL_BASE_BYTE11;
-  remote_state[12] = FUJITSU_GENERAL_BASE_BYTE12;
-  remote_state[13] = FUJITSU_GENERAL_BASE_BYTE13;
-  remote_state[14] = FUJITSU_GENERAL_BASE_BYTE14;
-  remote_state[15] = FUJITSU_GENERAL_BASE_BYTE15;
+  ESP_LOGV(TAG, "Transmit state");
+
+  uint8_t remote_state[FUJITSU_GENERAL_STATE_MESSAGE_LENGTH] = {0};
+
+  // Common message header
+  remote_state[0] = FUJITSU_GENERAL_COMMON_BYTE0;
+  remote_state[1] = FUJITSU_GENERAL_COMMON_BYTE1;
+  remote_state[2] = FUJITSU_GENERAL_COMMON_BYTE2;
+  remote_state[3] = FUJITSU_GENERAL_COMMON_BYTE3;
+  remote_state[4] = FUJITSU_GENERAL_COMMON_BYTE4;
+  remote_state[5] = FUJITSU_GENERAL_MESSAGE_TYPE_STATE;
+  remote_state[6] = FUJITSU_GENERAL_STATE_HEADER_BYTE0;
+  remote_state[7] = FUJITSU_GENERAL_STATE_HEADER_BYTE1;
+
+  // unknown, does not appear to change with any remote settings
+  remote_state[14] = FUJITSU_GENERAL_STATE_FOOTER_BYTE0;
 
   // Set temperature
-  auto safecelsius =
-      (uint8_t) roundf(clamp(this->target_temperature, FUJITSU_GENERAL_TEMP_MIN, FUJITSU_GENERAL_TEMP_MAX));
-  remote_state[8] = (byte) safecelsius - 16;
-  remote_state[8] = remote_state[8] << 4;
+  uint8_t temperature_clamped =
+      (uint8_t) roundf(clamp<float>(this->target_temperature, FUJITSU_GENERAL_TEMP_MIN, FUJITSU_GENERAL_TEMP_MAX));
+  uint8_t temperature_offset = temperature_clamped - FUJITSU_GENERAL_TEMP_MIN;
+  set_nibble(remote_state, FUJITSU_GENERAL_TEMPERATURE_NIBBLE, temperature_offset);
 
-  // If not powered - set power on flag
+  // Set power on
   if (!this->power_) {
-    remote_state[8] = (byte) remote_state[8] | FUJITSU_GENERAL_POWER_ON_MASK_BYTE8;
+    set_nibble(remote_state, FUJITSU_GENERAL_POWER_ON_NIBBLE, FUJITSU_GENERAL_POWER_ON);
   }
 
   // Set mode
   switch (this->mode) {
     case climate::CLIMATE_MODE_COOL:
-      remote_state[9] = FUJITSU_GENERAL_MODE_COOL_BYTE9;
+      set_nibble(remote_state, FUJITSU_GENERAL_MODE_NIBBLE, FUJITSU_GENERAL_MODE_COOL);
       break;
     case climate::CLIMATE_MODE_HEAT:
-      remote_state[9] = FUJITSU_GENERAL_MODE_HEAT_BYTE9;
+      set_nibble(remote_state, FUJITSU_GENERAL_MODE_NIBBLE, FUJITSU_GENERAL_MODE_HEAT);
       break;
     case climate::CLIMATE_MODE_DRY:
-      remote_state[9] = FUJITSU_GENERAL_MODE_DRY_BYTE9;
+      set_nibble(remote_state, FUJITSU_GENERAL_MODE_NIBBLE, FUJITSU_GENERAL_MODE_DRY);
       break;
     case climate::CLIMATE_MODE_FAN_ONLY:
-      remote_state[9] = FUJITSU_GENERAL_MODE_FAN_BYTE9;
+      set_nibble(remote_state, FUJITSU_GENERAL_MODE_NIBBLE, FUJITSU_GENERAL_MODE_FAN);
       break;
-    case climate::CLIMATE_MODE_AUTO:
+    case climate::CLIMATE_MODE_HEAT_COOL:
     default:
-      remote_state[9] = FUJITSU_GENERAL_MODE_AUTO_BYTE9;
+      set_nibble(remote_state, FUJITSU_GENERAL_MODE_NIBBLE, FUJITSU_GENERAL_MODE_AUTO);
       break;
-      // TODO: CLIMATE_MODE_10C are missing in esphome
   }
 
   // Set fan
-  switch (this->fan_mode) {
+  switch (this->fan_mode.value_or(climate::CLIMATE_FAN_ON)) {
     case climate::CLIMATE_FAN_HIGH:
-      remote_state[10] = FUJITSU_GENERAL_FAN_HIGH_BYTE10;
+      set_nibble(remote_state, FUJITSU_GENERAL_FAN_NIBBLE, FUJITSU_GENERAL_FAN_HIGH);
       break;
     case climate::CLIMATE_FAN_MEDIUM:
-      remote_state[10] = FUJITSU_GENERAL_FAN_MEDIUM_BYTE10;
+      set_nibble(remote_state, FUJITSU_GENERAL_FAN_NIBBLE, FUJITSU_GENERAL_FAN_MEDIUM);
       break;
     case climate::CLIMATE_FAN_LOW:
-      remote_state[10] = FUJITSU_GENERAL_FAN_LOW_BYTE10;
+      set_nibble(remote_state, FUJITSU_GENERAL_FAN_NIBBLE, FUJITSU_GENERAL_FAN_LOW);
+      break;
+    case climate::CLIMATE_FAN_QUIET:
+      set_nibble(remote_state, FUJITSU_GENERAL_FAN_NIBBLE, FUJITSU_GENERAL_FAN_SILENT);
       break;
     case climate::CLIMATE_FAN_AUTO:
     default:
-      remote_state[10] = FUJITSU_GENERAL_FAN_AUTO_BYTE10;
+      set_nibble(remote_state, FUJITSU_GENERAL_FAN_NIBBLE, FUJITSU_GENERAL_FAN_AUTO);
       break;
   }
 
   // Set swing
   switch (this->swing_mode) {
     case climate::CLIMATE_SWING_VERTICAL:
-      remote_state[10] = (byte) remote_state[10] | (FUJITSU_GENERAL_SWING_VERTICAL_BYTE10 << 4);
+      set_nibble(remote_state, FUJITSU_GENERAL_SWING_NIBBLE, FUJITSU_GENERAL_SWING_VERTICAL);
       break;
     case climate::CLIMATE_SWING_HORIZONTAL:
-      remote_state[10] = (byte) remote_state[10] | (FUJITSU_GENERAL_SWING_HORIZONTAL_BYTE10 << 4);
+      set_nibble(remote_state, FUJITSU_GENERAL_SWING_NIBBLE, FUJITSU_GENERAL_SWING_HORIZONTAL);
       break;
     case climate::CLIMATE_SWING_BOTH:
-      remote_state[10] = (byte) remote_state[10] | (FUJITSU_GENERAL_SWING_BOTH_BYTE10 << 4);
+      set_nibble(remote_state, FUJITSU_GENERAL_SWING_NIBBLE, FUJITSU_GENERAL_SWING_BOTH);
       break;
     case climate::CLIMATE_SWING_OFF:
     default:
-      remote_state[10] = (byte) remote_state[10] | (FUJITSU_GENERAL_SWING_NONE_BYTE10 << 4);
+      set_nibble(remote_state, FUJITSU_GENERAL_SWING_NIBBLE, FUJITSU_GENERAL_SWING_NONE);
       break;
   }
 
   // TODO: missing support for outdoor unit low noise
   // remote_state[14] = (byte) remote_state[14] | FUJITSU_GENERAL_OUTDOOR_UNIT_LOW_NOISE_BYTE14;
 
-  // CRC
-  remote_state[15] = 0;
-  for (int i = 7; i < 15; i++) {
-    remote_state[15] += (byte) remote_state[i];  // Addiction
-  }
-  remote_state[15] = 0x100 - remote_state[15];  // mod 256
+  remote_state[FUJITSU_GENERAL_STATE_MESSAGE_LENGTH - 1] = this->checksum_state_(remote_state);
 
-  auto transmit = this->transmitter_->transmit();
-  auto data = transmit.get_data();
-
-  data->set_carrier_frequency(FUJITSU_GENERAL_CARRIER_FREQUENCY);
-
-  // Header
-  data->mark(FUJITSU_GENERAL_HEADER_MARK);
-  data->space(FUJITSU_GENERAL_HEADER_SPACE);
-  // Data
-  for (uint8_t i : remote_state) {
-    // Send all Bits from Byte Data in Reverse Order
-    for (uint8_t mask = 00000001; mask > 0; mask <<= 1) {  // iterate through bit mask
-      data->mark(FUJITSU_GENERAL_BIT_MARK);
-      bool bit = i & mask;
-      data->space(bit ? FUJITSU_GENERAL_ONE_SPACE : FUJITSU_GENERAL_ZERO_SPACE);
-      // Next bits
-    }
-  }
-  // Footer
-  data->mark(FUJITSU_GENERAL_TRL_MARK);
-  data->space(FUJITSU_GENERAL_TRL_SPACE);
-
-  transmit.perform();
+  this->transmit_(remote_state, FUJITSU_GENERAL_STATE_MESSAGE_LENGTH);
 
   this->power_ = true;
 }
 
-void FujitsuGeneralClimate::transmit_off_() {
-  uint8_t remote_state[FUJITSU_GENERAL_OFF_LENGTH] = {0};
+void FujitsuGeneralClimate::transmit_util(uint8_t command) {
+  uint8_t remote_state[FUJITSU_GENERAL_UTIL_MESSAGE_LENGTH] = {0};
 
-  remote_state[0] = FUJITSU_GENERAL_OFF_BYTE0;
-  remote_state[1] = FUJITSU_GENERAL_OFF_BYTE1;
-  remote_state[2] = FUJITSU_GENERAL_OFF_BYTE2;
-  remote_state[3] = FUJITSU_GENERAL_OFF_BYTE3;
-  remote_state[4] = FUJITSU_GENERAL_OFF_BYTE4;
-  remote_state[5] = FUJITSU_GENERAL_OFF_BYTE5;
-  remote_state[6] = FUJITSU_GENERAL_OFF_BYTE6;
+  remote_state[0] = FUJITSU_GENERAL_COMMON_BYTE0;
+  remote_state[1] = FUJITSU_GENERAL_COMMON_BYTE1;
+  remote_state[2] = FUJITSU_GENERAL_COMMON_BYTE2;
+  remote_state[3] = FUJITSU_GENERAL_COMMON_BYTE3;
+  remote_state[4] = FUJITSU_GENERAL_COMMON_BYTE4;
+  remote_state[5] = command;
+  remote_state[6] = this->checksum_util_(remote_state);
+
+  this->transmit_(remote_state, FUJITSU_GENERAL_UTIL_MESSAGE_LENGTH);
+}
+
+void FujitsuGeneralClimate::transmit_(uint8_t const *message, uint8_t length) {
+  ESP_LOGV(TAG, "Transmit message length %d", length);
 
   auto transmit = this->transmitter_->transmit();
-  auto data = transmit.get_data();
+  auto *data = transmit.get_data();
 
   data->set_carrier_frequency(FUJITSU_GENERAL_CARRIER_FREQUENCY);
 
@@ -232,23 +203,165 @@ void FujitsuGeneralClimate::transmit_off_() {
   data->space(FUJITSU_GENERAL_HEADER_SPACE);
 
   // Data
-  for (uint8_t i : remote_state) {
-    // Send all Bits from Byte Data in Reverse Order
-    for (uint8_t mask = 00000001; mask > 0; mask <<= 1) {  // iterate through bit mask
-      data->mark(FUJITSU_GENERAL_BIT_MARK);
-      bool bit = i & mask;
-      data->space(bit ? FUJITSU_GENERAL_ONE_SPACE : FUJITSU_GENERAL_ZERO_SPACE);
-      // Next bits
-    }
-  }
+  data->item_bytes<FUJITSU_GENERAL_BIT_TIMINGS>(message, length);
+
   // Footer
   data->mark(FUJITSU_GENERAL_TRL_MARK);
   data->space(FUJITSU_GENERAL_TRL_SPACE);
 
   transmit.perform();
-
-  this->power_ = false;
 }
 
-}  // namespace fujitsu_general
-}  // namespace esphome
+uint8_t FujitsuGeneralClimate::checksum_state_(uint8_t const *message) {
+  return -sum_bytes(message + 7, FUJITSU_GENERAL_STATE_MESSAGE_LENGTH - 8);
+}
+
+uint8_t FujitsuGeneralClimate::checksum_util_(uint8_t const *message) { return 255 - message[5]; }
+
+// These decoders use if chains rather than switches: on ESP8266 the compiler turns a dense switch
+// into a lookup table in .rodata, which lives in RAM there.
+climate::ClimateMode decode_mode(uint8_t mode_field, climate::ClimateMode current_mode) {
+  const uint8_t mode = mode_field & FUJITSU_GENERAL_MODE_MASK;
+  if (mode == FUJITSU_GENERAL_MODE_COOL)
+    return climate::CLIMATE_MODE_COOL;
+  if (mode == FUJITSU_GENERAL_MODE_HEAT)
+    return climate::CLIMATE_MODE_HEAT;
+  if (mode == FUJITSU_GENERAL_MODE_DRY)
+    return climate::CLIMATE_MODE_DRY;
+  if (mode == FUJITSU_GENERAL_MODE_FAN)
+    return climate::CLIMATE_MODE_FAN_ONLY;
+  if (mode == FUJITSU_GENERAL_MODE_AUTO)
+    return climate::CLIMATE_MODE_HEAT_COOL;
+  // A state frame means the unit is on, so never keep OFF.
+  ESP_LOGW(TAG, "Received unassigned mode %X, keeping the current mode", mode);
+  return current_mode == climate::CLIMATE_MODE_OFF ? climate::CLIMATE_MODE_HEAT_COOL : current_mode;
+}
+
+optional<climate::ClimateFanMode> decode_fan_mode(uint8_t fan_field, optional<climate::ClimateFanMode> current_mode) {
+  const uint8_t fan = fan_field & FUJITSU_GENERAL_FAN_MASK;
+  if (fan == FUJITSU_GENERAL_FAN_HIGH)
+    return climate::CLIMATE_FAN_HIGH;
+  if (fan == FUJITSU_GENERAL_FAN_MEDIUM)
+    return climate::CLIMATE_FAN_MEDIUM;
+  if (fan == FUJITSU_GENERAL_FAN_LOW)
+    return climate::CLIMATE_FAN_LOW;
+  if (fan == FUJITSU_GENERAL_FAN_SILENT)
+    return climate::CLIMATE_FAN_QUIET;
+  if (fan == FUJITSU_GENERAL_FAN_AUTO)
+    return climate::CLIMATE_FAN_AUTO;
+  ESP_LOGW(TAG, "Received unassigned fan speed %X, keeping the current fan mode", fan);
+  return current_mode;
+}
+
+climate::ClimateSwingMode decode_swing_mode(uint8_t swing_field) {
+  const uint8_t swing = swing_field & FUJITSU_GENERAL_SWING_MASK;
+  if (swing == FUJITSU_GENERAL_SWING_VERTICAL)
+    return climate::CLIMATE_SWING_VERTICAL;
+  if (swing == FUJITSU_GENERAL_SWING_HORIZONTAL)
+    return climate::CLIMATE_SWING_HORIZONTAL;
+  if (swing == FUJITSU_GENERAL_SWING_BOTH)
+    return climate::CLIMATE_SWING_BOTH;
+  return climate::CLIMATE_SWING_OFF;
+}
+
+bool FujitsuGeneralClimate::on_receive(remote_base::RemoteReceiveData data) {
+  ESP_LOGV(TAG, "Received IR message");
+
+  // Validate header
+  if (!data.expect_item(FUJITSU_GENERAL_HEADER_MARK, FUJITSU_GENERAL_HEADER_SPACE)) {
+    ESP_LOGV(TAG, "Header fail");
+    return false;
+  }
+
+  uint8_t recv_message[FUJITSU_GENERAL_STATE_MESSAGE_LENGTH];
+
+  // Read header
+  if (!data.expect_bytes<FUJITSU_GENERAL_BIT_TIMINGS>(recv_message, FUJITSU_GENERAL_COMMON_LENGTH)) {
+    ESP_LOGV(TAG, "Header bytes fail");
+    return false;
+  }
+
+  const uint8_t recv_message_type = recv_message[FUJITSU_GENERAL_MESSAGE_TYPE_BYTE];
+  uint8_t recv_message_length;
+
+  switch (recv_message_type) {
+    case FUJITSU_GENERAL_MESSAGE_TYPE_STATE:
+      ESP_LOGV(TAG, "Received state message");
+      recv_message_length = FUJITSU_GENERAL_STATE_MESSAGE_LENGTH;
+      break;
+    case FUJITSU_GENERAL_MESSAGE_TYPE_OFF:
+    case FUJITSU_GENERAL_MESSAGE_TYPE_ECONOMY:
+    case FUJITSU_GENERAL_MESSAGE_TYPE_NUDGE_HORIZONTAL:
+    case FUJITSU_GENERAL_MESSAGE_TYPE_NUDGE_VERTICAL:
+      ESP_LOGV(TAG, "Received util message");
+      recv_message_length = FUJITSU_GENERAL_UTIL_MESSAGE_LENGTH;
+      break;
+    default:
+      ESP_LOGV(TAG, "Unknown message type %X", recv_message_type);
+      return false;
+  }
+
+  // Read message body
+  if (!data.expect_bytes<FUJITSU_GENERAL_BIT_TIMINGS>(recv_message + FUJITSU_GENERAL_COMMON_LENGTH,
+                                                      recv_message_length - FUJITSU_GENERAL_COMMON_LENGTH)) {
+    ESP_LOGV(TAG, "Body bytes fail");
+    return false;
+  }
+
+  for (uint8_t byte = 0; byte < recv_message_length; ++byte) {
+    ESP_LOGVV(TAG, "%02X", recv_message[byte]);
+  }
+
+  const uint8_t recv_checksum = recv_message[recv_message_length - 1];
+  uint8_t calculated_checksum;
+  if (recv_message_type == FUJITSU_GENERAL_MESSAGE_TYPE_STATE) {
+    calculated_checksum = this->checksum_state_(recv_message);
+  } else {
+    calculated_checksum = this->checksum_util_(recv_message);
+  }
+
+  if (recv_checksum != calculated_checksum) {
+    ESP_LOGV(TAG, "Checksum fail - expected %X - got %X", calculated_checksum, recv_checksum);
+    return false;
+  }
+
+  if (recv_message_type == FUJITSU_GENERAL_MESSAGE_TYPE_STATE) {
+    const uint8_t recv_tempertature = get_nibble(recv_message, FUJITSU_GENERAL_TEMPERATURE_NIBBLE);
+    const uint8_t offset_temperature = recv_tempertature + FUJITSU_GENERAL_TEMP_MIN;
+    this->target_temperature = offset_temperature;
+    ESP_LOGV(TAG, "Received temperature %d", offset_temperature);
+
+    const uint8_t recv_mode = get_nibble(recv_message, FUJITSU_GENERAL_MODE_NIBBLE);
+    ESP_LOGV(TAG, "Received mode %X", recv_mode);
+    if ((recv_mode & FUJITSU_GENERAL_CLEAN_BIT) != 0) {
+      ESP_LOGW(TAG, "Received a frame with the clean / 10 degree heat bit set, which is not supported");
+    }
+    this->mode = decode_mode(recv_mode, this->mode);
+
+    const uint8_t recv_fan_mode = get_nibble(recv_message, FUJITSU_GENERAL_FAN_NIBBLE);
+    ESP_LOGV(TAG, "Received fan mode %X", recv_fan_mode);
+    this->fan_mode = decode_fan_mode(recv_fan_mode, this->fan_mode);
+
+    const uint8_t recv_swing_mode = get_nibble(recv_message, FUJITSU_GENERAL_SWING_NIBBLE);
+    ESP_LOGV(TAG, "Received swing mode %X", recv_swing_mode);
+    this->swing_mode = decode_swing_mode(recv_swing_mode);
+
+    this->power_ = true;
+  }
+
+  else if (recv_message_type == FUJITSU_GENERAL_MESSAGE_TYPE_OFF) {
+    ESP_LOGV(TAG, "Received off message");
+    this->mode = climate::CLIMATE_MODE_OFF;
+    this->power_ = false;
+  }
+
+  else {
+    ESP_LOGV(TAG, "Received unsupprted message type %X", recv_message_type);
+    return false;
+  }
+
+  this->publish_state();
+  return true;
+}
+
+}  // namespace esphome::fujitsu_general

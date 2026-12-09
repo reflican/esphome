@@ -1,20 +1,18 @@
-import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components import switch
-from esphome.const import CONF_ID, CONF_INVERTED, CONF_ICON, ICON_RESTART
+from esphome.const import ENTITY_CATEGORY_CONFIG, ICON_RESTART
+from esphome.types import ConfigType
 
-restart_ns = cg.esphome_ns.namespace('restart')
-RestartSwitch = restart_ns.class_('RestartSwitch', switch.Switch, cg.Component)
+AUTO_LOAD = ["restart"]
 
-CONFIG_SCHEMA = switch.SWITCH_SCHEMA.extend({
-    cv.GenerateID(): cv.declare_id(RestartSwitch),
-    cv.Optional(CONF_INVERTED): cv.invalid("Restart switches do not support inverted mode!"),
+CONFIG_SCHEMA = switch.switch_schema(
+    switch.ApplySwitch,
+    icon=ICON_RESTART,
+    entity_category=ENTITY_CATEGORY_CONFIG,
+    block_inverted=True,
+)
 
-    cv.Optional(CONF_ICON, default=ICON_RESTART): switch.icon,
-}).extend(cv.COMPONENT_SCHEMA)
 
-
-def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    yield cg.register_component(var, config)
-    yield switch.register_switch(var, config)
+async def to_code(config: ConfigType) -> None:
+    await switch.sub_switches(config).create(
+        config, None, apply="restart::restart_device()", publish="momentary"
+    )

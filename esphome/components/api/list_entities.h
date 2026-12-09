@@ -1,44 +1,39 @@
 #pragma once
 
-#include "esphome/core/component.h"
 #include "esphome/core/defines.h"
-#include "util.h"
-
-namespace esphome {
-namespace api {
+#ifdef USE_API
+#include "esphome/core/component.h"
+#include "esphome/core/component_iterator.h"
+namespace esphome::api {
 
 class APIConnection;
 
-class ListEntitiesIterator : public ComponentIterator {
+// Macro for generating ListEntitiesIterator handlers
+// Calls schedule_message_ which dispatches to try_send_*_info
+#define LIST_ENTITIES_HANDLER(entity_type, EntityClass, ResponseType) \
+  bool ListEntitiesIterator::on_##entity_type(EntityClass *entity) { /* NOLINT(bugprone-macro-parentheses) */ \
+    return this->client_->schedule_message_(entity, ResponseType::MESSAGE_TYPE, ResponseType::ESTIMATED_SIZE); \
+  }
+
+class ListEntitiesIterator final : public ComponentIterator {
  public:
-  ListEntitiesIterator(APIServer *server, APIConnection *client);
-#ifdef USE_BINARY_SENSOR
-  bool on_binary_sensor(binary_sensor::BinarySensor *binary_sensor) override;
-#endif
-#ifdef USE_COVER
-  bool on_cover(cover::Cover *cover) override;
-#endif
-#ifdef USE_FAN
-  bool on_fan(fan::FanState *fan) override;
-#endif
-#ifdef USE_LIGHT
-  bool on_light(light::LightState *light) override;
-#endif
-#ifdef USE_SENSOR
-  bool on_sensor(sensor::Sensor *sensor) override;
-#endif
-#ifdef USE_SWITCH
-  bool on_switch(switch_::Switch *a_switch) override;
-#endif
-#ifdef USE_TEXT_SENSOR
-  bool on_text_sensor(text_sensor::TextSensor *text_sensor) override;
-#endif
+  ListEntitiesIterator(APIConnection *client);
+
+// Entity overrides (generated from entity_types.h).
+// All implementations live in list_entities.cpp via LIST_ENTITIES_HANDLER.
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define ENTITY_TYPE_(type, singular, plural, count, upper) bool on_##singular(type *entity) override;
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
+  ENTITY_TYPE_(type, singular, plural, count, upper)
+#include "esphome/core/entity_types.h"
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
+  // NOLINTEND(bugprone-macro-parentheses)
+#ifdef USE_API_USER_DEFINED_ACTIONS
   bool on_service(UserServiceDescriptor *service) override;
-#ifdef USE_ESP32_CAMERA
-  bool on_camera(esp32_camera::ESP32Camera *camera) override;
 #endif
-#ifdef USE_CLIMATE
-  bool on_climate(climate::Climate *climate) override;
+#ifdef USE_CAMERA
+  bool on_camera(camera::Camera *entity) override;
 #endif
   bool on_end() override;
 
@@ -46,7 +41,5 @@ class ListEntitiesIterator : public ComponentIterator {
   APIConnection *client_;
 };
 
-}  // namespace api
-}  // namespace esphome
-
-#include "api_server.h"
+}  // namespace esphome::api
+#endif

@@ -1,279 +1,288 @@
 #include "addressable_light.h"
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace light {
+#include <algorithm>
+#include <cstdlib>
 
-static const char *TAG = "light.addressable";
+namespace esphome::light {
 
-const ESPColor ESPColor::BLACK = ESPColor(0, 0, 0, 0);
-const ESPColor ESPColor::WHITE = ESPColor(255, 255, 255, 255);
+ESPHOME_LOG_TAG(TAG, "light.addressable");
 
-ESPColor ESPHSVColor::to_rgb() const {
-  // based on FastLED's hsv rainbow to rgb
-  const uint8_t hue = this->hue;
-  const uint8_t sat = this->saturation;
-  const uint8_t val = this->value;
-  // upper 3 hue bits are for branch selection, lower 5 are for values
-  const uint8_t offset8 = (hue & 0x1F) << 3;  // 0..248
-  // third of the offset, 255/3 = 85 (actually only up to 82; 164)
-  const uint8_t third = esp_scale8(offset8, 85);
-  const uint8_t two_thirds = esp_scale8(offset8, 170);
-  ESPColor rgb(255, 255, 255, 0);
-  switch (hue >> 5) {
-    case 0b000:
-      rgb.r = 255 - third;
-      rgb.g = third;
-      rgb.b = 0;
-      break;
-    case 0b001:
-      rgb.r = 171;
-      rgb.g = 85 + third;
-      rgb.b = 0;
-      break;
-    case 0b010:
-      rgb.r = 171 - two_thirds;
-      rgb.g = 170 + third;
-      rgb.b = 0;
-      break;
-    case 0b011:
-      rgb.r = 0;
-      rgb.g = 255 - third;
-      rgb.b = third;
-      break;
-    case 0b100:
-      rgb.r = 0;
-      rgb.g = 171 - two_thirds;
-      rgb.b = 85 + two_thirds;
-      break;
-    case 0b101:
-      rgb.r = third;
-      rgb.g = 0;
-      rgb.b = 255 - third;
-      break;
-    case 0b110:
-      rgb.r = 85 + third;
-      rgb.g = 0;
-      rgb.b = 171 - third;
-      break;
-    case 0b111:
-      rgb.r = 170 + third;
-      rgb.g = 0;
-      rgb.b = 85 - third;
-      break;
-    default:
-      break;
-  }
-  // low saturation -> add uniform color to orig. hue
-  // high saturation -> use hue directly
-  // scales with square of saturation
-  // (r,g,b) = (r,g,b) * sat + (1 - sat)^2
-  rgb *= sat;
-  const uint8_t desat = 255 - sat;
-  rgb += esp_scale8(desat, desat);
-  // (r,g,b) = (r,g,b) * val
-  rgb *= val;
-  return rgb;
+#ifdef USE_LIGHT_POWER_ESTIMATION
+float AddressableLightState::get_estimated_current_ma() const {
+  return static_cast<const AddressableLight *>(this->output_)->get_estimated_current_ma();
 }
 
-void ESPRangeView::set(const ESPColor &color) {
-  for (int32_t i = this->begin_; i < this->end_; i++) {
-    (*this->parent_)[i] = color;
-  }
+void AddressableLightState::loop() {
+  this->apply_effect_and_transformer_();
+  if (this->next_write_)
+    static_cast<AddressableLight *>(this->output_)->limit_power_();
+  this->write_if_pending_();
 }
-ESPColorView ESPRangeView::operator[](int32_t index) const {
-  index = interpret_index(index, this->size()) + this->begin_;
-  return (*this->parent_)[index];
-}
-ESPRangeIterator ESPRangeView::begin() { return {*this, this->begin_}; }
-ESPRangeIterator ESPRangeView::end() { return {*this, this->end_}; }
-void ESPRangeView::set_red(uint8_t red) {
-  for (auto c : *this)
-    c.set_red(red);
-}
-void ESPRangeView::set_green(uint8_t green) {
-  for (auto c : *this)
-    c.set_green(green);
-}
-void ESPRangeView::set_blue(uint8_t blue) {
-  for (auto c : *this)
-    c.set_blue(blue);
-}
-void ESPRangeView::set_white(uint8_t white) {
-  for (auto c : *this)
-    c.set_white(white);
-}
-void ESPRangeView::set_effect_data(uint8_t effect_data) {
-  for (auto c : *this)
-    c.set_effect_data(effect_data);
-}
-void ESPRangeView::fade_to_white(uint8_t amnt) {
-  for (auto c : *this)
-    c.fade_to_white(amnt);
-}
-void ESPRangeView::fade_to_black(uint8_t amnt) {
-  for (auto c : *this)
-    c.fade_to_black(amnt);
-}
-void ESPRangeView::lighten(uint8_t delta) {
-  for (auto c : *this)
-    c.lighten(delta);
-}
-void ESPRangeView::darken(uint8_t delta) {
-  for (auto c : *this)
-    c.darken(delta);
-}
-ESPRangeView &ESPRangeView::operator=(const ESPRangeView &rhs) {
-  // If size doesn't match, error (todo warning)
-  if (rhs.size() != this->size())
-    return *this;
 
-  if (this->parent_ != rhs.parent_) {
-    for (int32_t i = 0; i < this->size(); i++)
-      (*this)[i].set(rhs[i].get());
-    return *this;
-  }
+float AddressableLight::get_estimated_current_ma() const {
+  return this->power_estimation_ == nullptr ? NAN : this->frame_ma_();
+}
 
-  // If both equal, already done
-  if (rhs.begin_ == this->begin_)
-    return *this;
-
-  if (rhs.begin_ > this->begin_) {
-    // Copy from left
-    for (int32_t i = 0; i < this->size(); i++) {
-      (*this)[i].set(rhs[i].get());
-    }
-  } else {
-    // Copy from right
-    for (int32_t i = this->size() - 1; i >= 0; i--) {
-      (*this)[i].set(rhs[i].get());
+// Idle draw plus the weighted levels in the buffer
+float AddressableLight::frame_ma_(float *slack_ma) const {
+  uint32_t sums[4]{};
+  uint32_t lit[4]{};
+  const int32_t count = this->size();
+  for (int32_t i = 0; i < count; i++) {
+    const Color raw_color = this->get(i).get_raw();
+    const uint8_t levels[4] = {raw_color.r, raw_color.g, raw_color.b, raw_color.w};
+    for (size_t channel = 0; channel < 4; channel++) {
+      sums[channel] += levels[channel];
+      lit[channel] += levels[channel] != 0;
     }
   }
-
-  return *this;
+  if (slack_ma != nullptr) {
+    const auto &power = *this->power_estimation_;
+    *slack_ma = 0.0f;
+    for (size_t channel = 0; channel < 4; channel++)
+      *slack_ma += lit[channel] * power.ma_per_level[channel];
+  }
+  return this->draw_ma_(sums);
 }
 
-ESPColorView ESPRangeIterator::operator*() const { return this->range_.parent_->get(this->i_); }
-
-int32_t HOT interpret_index(int32_t index, int32_t size) {
-  if (index < 0)
-    return size + index;
-  return index;
+float AddressableLight::draw_ma_(const uint32_t sums[4]) const {
+  const auto &power = *this->power_estimation_;
+  float ma = power.idle_ma;
+  for (size_t channel = 0; channel < 4; channel++)
+    ma += sums[channel] * power.ma_per_level[channel];
+  return ma;
 }
+
+void AddressableLight::setup_power_budget_() {
+  auto &power = *this->power_estimation_;
+  power.idle_ma = this->size() * power.idle_ma_per_led;
+  power.last_frame_ma = NAN;
+  if (std::isnan(power.max_current_ma))
+    return;
+  power.budget_ma = power.max_current_ma - power.idle_ma;
+  if (power.budget_ma <= 0.0f) {
+    ESP_LOGW(TAG, "max_current_ma %.0f leaves nothing for the pixels after the idle draw of %.0f mA",
+             power.max_current_ma, power.idle_ma);
+  }
+}
+
+// Rounded up on the way down so a lit channel stays lit, down on the way up so a level does not creep
+static uint8_t rescale_level(uint8_t level, uint8_t scale, uint8_t previous) {
+  if (level == 0)
+    return 0;
+  const uint32_t scaled = static_cast<uint32_t>(level) * scale;
+  const uint32_t moved = scale < previous ? (scaled + previous - 1) / previous : scaled / previous;
+  // A level written past the scale in force (set_raw, a partition over another strip) must not wrap
+  return std::clamp<uint32_t>(moved, 1, 255);
+}
+
+// The frame is moved to the new scale before it goes out, so every write path is limited
+void AddressableLight::limit_power_() {
+  auto *power = this->power_estimation_;
+  if (power == nullptr || std::isnan(power->budget_ma))
+    return;
+  // A frame the last pass already left in the buffer, as a driver retry sends, is not limited again: its
+  // levels were rounded up on the way down and read as a hair over budget, which would walk the scale down
+  float slack_ma;
+  const float frame_ma = this->frame_ma_(&slack_ma);
+  if (frame_ma == power->last_frame_ma)
+    return;
+  power->last_frame_ma = frame_ma;
+  // The stored levels already carry the limit in force; the scale comes from the draw the frame asked for
+  const uint8_t previous = this->correction_.get_power_brightness();
+  const float intended_ma = (frame_ma - power->idle_ma) * 255.0f / previous;
+  // Never 0, which would black the strip out and swing the next estimate back to full
+  const uint8_t scale = intended_ma <= power->budget_ma
+                            ? 255
+                            : static_cast<uint8_t>(std::max(power->budget_ma / intended_ma * 255.0f, 1.0f));
+  if (scale == previous)
+    return;
+  // Below full scale the levels were rounded up on the way down, so a frame can read as over budget by up
+  // to one level per lit channel. A drop the frame does not need once that is taken off would only move the
+  // scale under levels that stay where they are, and inflate what they read back as
+  if (previous < 255 && scale < previous && frame_ma - power->idle_ma - slack_ma <= power->budget_ma)
+    return;
+  this->correction_.set_power_brightness(scale);
+  // One divide per level instead of one per channel; ESP8266 has no hardware divide
+  uint8_t map[256];
+  for (size_t level = 0; level < 256; level++)
+    map[level] = rescale_level(level, scale, previous);
+  uint32_t sums[4]{};
+  for (auto view : *this) {
+    const Color raw_color = view.get_raw();
+    const uint8_t r = map[raw_color.r], g = map[raw_color.g], b = map[raw_color.b], w = map[raw_color.w];
+    view.set_raw(Color{r, g, b, w});
+    sums[0] += r;
+    sums[1] += g;
+    sums[2] += b;
+    sums[3] += w;
+  }
+  power->last_frame_ma = this->draw_ma_(sums);
+}
+
+#endif
 
 void AddressableLight::call_setup() {
   this->setup();
+#ifdef USE_LIGHT_POWER_ESTIMATION
+  if (this->power_estimation_ != nullptr)
+    this->setup_power_budget_();
+#endif
 
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
   this->set_interval(5000, [this]() {
-    const char *name = this->state_parent_ == nullptr ? "" : this->state_parent_->get_name().c_str();
-    ESP_LOGVV(TAG, "Addressable Light '%s' (effect_active=%s next_show=%s)", name, YESNO(this->effect_active_),
-              YESNO(this->next_show_));
+    const char *name = this->state_parent_ == nullptr ? "" : LOG_STR_ARG(this->state_parent_->get_log_name());
+    ESP_LOGVV(TAG, "Addressable Light '%s' (effect_active=%s)", name, YESNO(this->effect_active_));
     for (int i = 0; i < this->size(); i++) {
-      auto color = this->get(i);
-      ESP_LOGVV(TAG, "  [%2d] Color: R=%3u G=%3u B=%3u W=%3u", i, color.get_red_raw(), color.get_green_raw(),
-                color.get_blue_raw(), color.get_white_raw());
+      const Color raw_color = this->get(i).get_raw();
+      ESP_LOGVV(TAG, "  [%2d] Color: R=%3u G=%3u B=%3u W=%3u", i, raw_color.r, raw_color.g, raw_color.b, raw_color.w);
     }
-    ESP_LOGVV(TAG, "");
+    ESP_LOGVV(TAG, " ");
   });
 #endif
 }
 
-ESPColor esp_color_from_light_color_values(LightColorValues val) {
-  auto r = static_cast<uint8_t>(roundf(val.get_red() * 255.0f));
-  auto g = static_cast<uint8_t>(roundf(val.get_green() * 255.0f));
-  auto b = static_cast<uint8_t>(roundf(val.get_blue() * 255.0f));
-  auto w = static_cast<uint8_t>(roundf(val.get_white() * val.get_state() * 255.0f));
-  return ESPColor(r, g, b, w);
+std::unique_ptr<LightTransformer> AddressableLight::create_default_transition() {
+  return make_unique<AddressableLightTransformer>(*this);
 }
 
-void AddressableLight::write_state(LightState *state) {
-  auto val = state->current_values;
-  auto max_brightness = static_cast<uint8_t>(roundf(val.get_brightness() * val.get_state() * 255.0f));
-  this->correction_.set_local_brightness(max_brightness);
+Color color_from_light_color_values(LightColorValues val) {
+  auto r = to_uint8_scale(val.get_color_brightness() * val.get_red());
+  auto g = to_uint8_scale(val.get_color_brightness() * val.get_green());
+  auto b = to_uint8_scale(val.get_color_brightness() * val.get_blue());
+  // White keeps its default of 100% in RGB mode, where it must not count as the strongest channel
+  uint8_t w = val.get_color_mode() == ColorMode::RGB ? 0 : to_uint8_scale(val.get_white());
+  return Color(r, g, b, w);
+}
 
-  this->last_transition_progress_ = 0.0f;
-  this->accumulated_alpha_ = 0.0f;
+void AddressableLight::update_state(LightState *state) {
+  auto val = state->current_values;
+  auto max_brightness = to_uint8_scale(val.get_brightness() * val.get_state());
+  this->correction_.set_local_brightness(max_brightness);
 
   if (this->is_effect_active())
     return;
 
   // don't use LightState helper, gamma correction+brightness is handled by ESPColorView
-
-  if (state->transformer_ == nullptr || !state->transformer_->is_transition()) {
-    // no transformer active or non-transition one
-    this->all() = esp_color_from_light_color_values(val);
-  } else {
-    // transition transformer active, activate specialized transition for addressable effects
-    // instead of using a unified transition for all LEDs, we use the current state each LED as the
-    // start. Warning: ugly
-
-    // We can't use a direct lerp smoothing here though - that would require creating a copy of the original
-    // state of each LED at the start of the transition
-    // Instead, we "fake" the look of the LERP by using an exponential average over time and using
-    // dynamically-calculated alpha values to match the look of the
-
-    float new_progress = state->transformer_->get_progress();
-    float prev_smoothed = LightTransitionTransformer::smoothed_progress(last_transition_progress_);
-    float new_smoothed = LightTransitionTransformer::smoothed_progress(new_progress);
-    this->last_transition_progress_ = new_progress;
-
-    auto end_values = state->transformer_->get_end_values();
-    ESPColor target_color = esp_color_from_light_color_values(end_values);
-
-    // our transition will handle brightness, disable brightness in correction.
-    this->correction_.set_local_brightness(255);
-    uint8_t orig_w = target_color.w;
-    target_color *= static_cast<uint8_t>(roundf(end_values.get_brightness() * end_values.get_state() * 255.0f));
-    // w is not scaled by brightness
-    target_color.w = orig_w;
-
-    float denom = (1.0f - new_smoothed);
-    float alpha = denom == 0.0f ? 0.0f : (new_smoothed - prev_smoothed) / denom;
-
-    // We need to use a low-resolution alpha here which makes the transition set in only after ~half of the length
-    // We solve this by accumulating the fractional part of the alpha over time.
-    float alpha255 = alpha * 255.0f;
-    float alpha255int = floorf(alpha255);
-    float alpha255remainder = alpha255 - alpha255int;
-
-    this->accumulated_alpha_ += alpha255remainder;
-    float alpha_add = floorf(this->accumulated_alpha_);
-    this->accumulated_alpha_ -= alpha_add;
-
-    alpha255 += alpha_add;
-    alpha255 = clamp(alpha255, 0.0f, 255.0f);
-    auto alpha8 = static_cast<uint8_t>(alpha255);
-
-    if (alpha8 != 0) {
-      uint8_t inv_alpha8 = 255 - alpha8;
-      ESPColor add = target_color * alpha8;
-
-      for (auto led : *this)
-        led = add + led.get() * inv_alpha8;
-    }
-  }
-
+  this->all() = color_from_light_color_values(val);
   this->schedule_show();
 }
 
-void ESPColorCorrection::calculate_gamma_table(float gamma) {
-  for (uint16_t i = 0; i < 256; i++) {
-    // corrected = val ^ gamma
-    auto corrected = static_cast<uint8_t>(roundf(255.0f * gamma_correct(i / 255.0f, gamma)));
-    this->gamma_table_[i] = corrected;
-  }
-  if (gamma == 0.0f) {
-    for (uint16_t i = 0; i < 256; i++)
-      this->gamma_reverse_table_[i] = i;
+void AddressableLightTransformer::start() {
+  // don't try to transition over running effects.
+  if (this->light_.is_effect_active())
     return;
-  }
-  for (uint16_t i = 0; i < 256; i++) {
-    // val = corrected ^ (1/gamma)
-    auto uncorrected = static_cast<uint8_t>(roundf(255.0f * powf(i / 255.0f, 1.0f / gamma)));
-    this->gamma_reverse_table_[i] = uncorrected;
-  }
+
+  auto end_values = this->target_values_;
+  this->target_color_ = color_from_light_color_values(end_values);
+
+  // our transition will handle brightness, disable brightness in correction.
+  this->light_.correction_.set_local_brightness(255);
+  this->target_color_ *= to_uint8_scale(end_values.get_brightness() * end_values.get_state());
+
+  // Uniformity scan is deferred to the first apply() call. start() can run before the underlying
+  // LED output's setup() has allocated its frame buffer (e.g. on_boot at priority > HARDWARE
+  // triggering a transition), and reading through ESPColorView would deref a null buffer.
+  this->uniform_start_scanned_ = false;
+  this->uniform_start_is_uniform_ = false;
 }
 
-}  // namespace light
-}  // namespace esphome
+inline constexpr uint8_t subtract_scaled_difference(uint8_t a, uint8_t b, int32_t scale) {
+  return uint8_t(int32_t(a) - (((int32_t(a) - int32_t(b)) * scale) / 256));
+}
+
+optional<LightColorValues> AddressableLightTransformer::apply() {
+  float smoothed_progress = LightTransformer::smoothed_progress(this->get_progress_());
+
+  // When running an output-buffer modifying effect, don't try to transition individual LEDs, but instead just fade the
+  // LightColorValues. write_state() then picks up the change in brightness, and the color change is picked up by the
+  // effects which respect it.
+  if (this->light_.is_effect_active())
+    return LightColorValues::lerp(this->get_start_values(), this->get_target_values(), smoothed_progress);
+
+  // Use a specialized transition for addressable lights: instead of using a unified transition for
+  // all LEDs, we use the current state of each LED as the start.
+
+  // We can't use a direct lerp smoothing here though - that would require creating a copy of the original
+  // state of each LED at the start of the transition. Instead, we "fake" the look of lerp by calculating
+  // the delta between the current state and the target state, assuming that the delta represents the rest
+  // of the transition that was to be applied as of the previous transition step, and scaling the delta for
+  // what should be left after the current transition step. In this manner, the delta decays to zero as the
+  // transition progresses.
+  //
+  // Here's an example of how the algorithm progresses in discrete steps:
+  //
+  // At time = 0.00, 0% complete, 100% remaining, 100% will remain after this step, so the scale is 100% / 100% = 100%.
+  // At time = 0.10, 0% complete, 100% remaining, 90% will remain after this step, so the scale is 90% / 100% = 90%.
+  // At time = 0.20, 10% complete, 90% remaining, 80% will remain after this step, so the scale is 80% / 90% = 88.9%.
+  // At time = 0.50, 20% complete, 80% remaining, 50% will remain after this step, so the scale is 50% / 80% = 62.5%.
+  // At time = 0.90, 50% complete, 50% remaining, 10% will remain after this step, so the scale is 10% / 50% = 20%.
+  // At time = 0.91, 90% complete, 10% remaining, 9% will remain after this step, so the scale is 9% / 10% = 90%.
+  // At time = 1.00, 91% complete, 9% remaining, 0% will remain after this step, so the scale is 0% / 9% = 0%.
+  //
+  // Because the color values are quantized to 8 bit resolution after each step, the transition may appear
+  // non-linear when applying small deltas.
+
+  if (smoothed_progress > this->last_transition_progress_ && this->last_transition_progress_ < 1.f) {
+    // Lazy uniformity scan: deferred from start() so the LED output's setup() has run and the
+    // frame buffer is valid. When every LED already has the same color (the common case: plain
+    // turn_on/turn_off on a uniform strip), interpolate math-only against a single start color.
+    // Avoiding the per-step read-back through the 8-bit stored byte prevents gamma round-trip
+    // quantization from stalling the fade at low values (e.g. gamma 2.8 pre-gamma values <27
+    // round to stored 0, freezing progress).
+    if (!this->uniform_start_scanned_) {
+      this->uniform_start_scanned_ = true;
+      if (this->light_.size() > 0) {
+        Color first = this->light_[0].get();
+        bool uniform = true;
+        for (int32_t i = 1; i < this->light_.size(); i++) {
+          if (this->light_[i].get() != first) {
+            uniform = false;
+            break;
+          }
+        }
+        if (uniform) {
+          this->uniform_start_color_ = first;
+          this->uniform_start_is_uniform_ = true;
+        }
+      }
+    }
+    if (this->uniform_start_is_uniform_) {
+      // All LEDs started at the same color: compute the interpolated value once and write it to
+      // every LED. No read-back, so each LED's stored byte advances through every gamma threshold
+      // as smoothed_progress crosses it, instead of stalling at 0 for low pre-gamma values.
+      //
+      // Trade-off: any mid-transition writes to individual LEDs (e.g. from a user lambda) will be
+      // overwritten on the next apply() here. The fallback path below would have respected them
+      // via its read-back. Concurrent per-LED mutation during a transition isn't a pattern we
+      // support, so this is acceptable.
+      // lerp(start, target, progress) via existing helper: target - (target-start)*(1-progress).
+      const Color &start = this->uniform_start_color_;
+      int32_t remaining = int32_t(256.f * (1.f - smoothed_progress));
+      uint8_t r = subtract_scaled_difference(this->target_color_.red, start.red, remaining);
+      uint8_t g = subtract_scaled_difference(this->target_color_.green, start.green, remaining);
+      uint8_t b = subtract_scaled_difference(this->target_color_.blue, start.blue, remaining);
+      uint8_t w = subtract_scaled_difference(this->target_color_.white, start.white, remaining);
+      for (auto led : this->light_) {
+        led.set(Color{r, g, b, w});
+      }
+    } else {
+      int32_t scale =
+          int32_t(256.f * std::max((1.f - smoothed_progress) / (1.f - this->last_transition_progress_), 0.f));
+      for (auto led : this->light_) {
+        const Color color = led.get();
+        led.set(Color{subtract_scaled_difference(this->target_color_.red, color.red, scale),
+                      subtract_scaled_difference(this->target_color_.green, color.green, scale),
+                      subtract_scaled_difference(this->target_color_.blue, color.blue, scale),
+                      subtract_scaled_difference(this->target_color_.white, color.white, scale)});
+      }
+    }
+    this->last_transition_progress_ = smoothed_progress;
+    this->light_.schedule_show();
+  }
+
+  return {};
+}
+
+}  // namespace esphome::light

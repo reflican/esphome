@@ -1,122 +1,18 @@
 #pragma once
 
-#include <HardwareSerial.h>
-#include "esphome/core/esphal.h"
+#include <algorithm>
+#include <cstdint>
+#include <type_traits>
+#include <vector>
 #include "esphome/core/component.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
+#include "uart_component.h"
 
-namespace esphome {
-namespace uart {
+namespace esphome::uart {
 
-enum UARTParityOptions {
-  UART_CONFIG_PARITY_NONE,
-  UART_CONFIG_PARITY_EVEN,
-  UART_CONFIG_PARITY_ODD,
-};
-
-const char *parity_to_str(UARTParityOptions parity);
-
-#ifdef ARDUINO_ARCH_ESP8266
-class ESP8266SoftwareSerial {
- public:
-  void setup(int8_t tx_pin, int8_t rx_pin, uint32_t baud_rate, uint8_t stop_bits, uint32_t data_bits,
-             UARTParityOptions parity, size_t rx_buffer_size);
-
-  uint8_t read_byte();
-  uint8_t peek_byte();
-
-  void flush();
-
-  void write_byte(uint8_t data);
-
-  int available();
-
-  GPIOPin *gpio_tx_pin_{nullptr};
-  GPIOPin *gpio_rx_pin_{nullptr};
-
- protected:
-  static void gpio_intr(ESP8266SoftwareSerial *arg);
-
-  void wait_(uint32_t *wait, const uint32_t &start);
-  bool read_bit_(uint32_t *wait, const uint32_t &start);
-  void write_bit_(bool bit, uint32_t *wait, const uint32_t &start);
-
-  uint32_t bit_time_{0};
-  uint8_t *rx_buffer_{nullptr};
-  size_t rx_buffer_size_;
-  volatile size_t rx_in_pos_{0};
-  size_t rx_out_pos_{0};
-  uint8_t stop_bits_;
-  uint8_t data_bits_;
-  UARTParityOptions parity_;
-  ISRInternalGPIOPin *tx_pin_{nullptr};
-  ISRInternalGPIOPin *rx_pin_{nullptr};
-};
-#endif
-
-class UARTComponent : public Component, public Stream {
- public:
-  void set_baud_rate(uint32_t baud_rate) { baud_rate_ = baud_rate; }
-
-  uint32_t get_config();
-
-  void setup() override;
-
-  void dump_config() override;
-
-  void write_byte(uint8_t data);
-
-  void write_array(const uint8_t *data, size_t len);
-  void write_array(const std::vector<uint8_t> &data) { this->write_array(&data[0], data.size()); }
-
-  void write_str(const char *str);
-
-  bool peek_byte(uint8_t *data);
-
-  bool read_byte(uint8_t *data);
-
-  bool read_array(uint8_t *data, size_t len);
-
-  int available() override;
-
-  /// Block until all bytes have been written to the UART bus.
-  void flush() override;
-
-  float get_setup_priority() const override { return setup_priority::BUS; }
-
-  size_t write(uint8_t data) override;
-  int read() override;
-  int peek() override;
-
-  void set_tx_pin(uint8_t tx_pin) { this->tx_pin_ = tx_pin; }
-  void set_rx_pin(uint8_t rx_pin) { this->rx_pin_ = rx_pin; }
-  void set_rx_buffer_size(size_t rx_buffer_size) { this->rx_buffer_size_ = rx_buffer_size; }
-  void set_stop_bits(uint8_t stop_bits) { this->stop_bits_ = stop_bits; }
-  void set_data_bits(uint8_t data_bits) { this->data_bits_ = data_bits; }
-  void set_parity(UARTParityOptions parity) { this->parity_ = parity; }
-
- protected:
-  void check_logger_conflict_();
-  bool check_read_timeout_(size_t len = 1);
-  friend class UARTDevice;
-
-  HardwareSerial *hw_serial_{nullptr};
-#ifdef ARDUINO_ARCH_ESP8266
-  ESP8266SoftwareSerial *sw_serial_{nullptr};
-#endif
-  optional<uint8_t> tx_pin_;
-  optional<uint8_t> rx_pin_;
-  size_t rx_buffer_size_;
-  uint32_t baud_rate_;
-  uint8_t stop_bits_;
-  uint8_t data_bits_;
-  UARTParityOptions parity_;
-};
-
-#ifdef ARDUINO_ARCH_ESP32
-extern uint8_t next_uart_num;
-#endif
-
-class UARTDevice : public Stream {
+class UARTDevice {
  public:
   UARTDevice() = default;
   UARTDevice(UARTComponent *parent) : parent_(parent) {}
@@ -125,7 +21,14 @@ class UARTDevice : public Stream {
 
   void write_byte(uint8_t data) { this->parent_->write_byte(data); }
 
+  void set_rx_full_threshold(size_t rx_full_threshold) { this->parent_->set_rx_full_threshold(rx_full_threshold); }
+  void set_rx_full_threshold_ms(size_t time) { this->parent_->set_rx_full_threshold_ms(time); }
+  size_t get_rx_full_threshold() { return this->parent_->get_rx_full_threshold(); }
+  void set_rx_timeout(size_t rx_timeout) { this->parent_->set_rx_timeout(rx_timeout); }
+  size_t get_rx_timeout() { return this->parent_->get_rx_timeout(); }
+
   void write_array(const uint8_t *data, size_t len) { this->parent_->write_array(data, len); }
+  void write_array_progmem(const uint8_t *data, size_t len) { this->parent_->write_array_progmem(data, len); }
   void write_array(const std::vector<uint8_t> &data) { this->parent_->write_array(data); }
   template<size_t N> void write_array(const std::array<uint8_t, N> &data) {
     this->parent_->write_array(data.data(), data.size());
@@ -138,28 +41,97 @@ class UARTDevice : public Stream {
 
   bool read_array(uint8_t *data, size_t len) { return this->parent_->read_array(data, len); }
   template<size_t N> optional<std::array<uint8_t, N>> read_array() {  // NOLINT
-    std::array<uint8_t, N> res;
-    if (!this->read_array(res.data(), N)) {
-      return {};
+    // One object returned on both paths; a separate empty optional trips GCC's -Wmaybe-uninitialized.
+    optional<std::array<uint8_t, N>> res(std::in_place);
+    if (!this->read_array(res->data(), N)) {
+      res.reset();
     }
     return res;
   }
 
-  int available() override { return this->parent_->available(); }
+  size_t available() { return this->parent_->available(); }
 
-  void flush() override { return this->parent_->flush(); }
+  /// Pass the bytes available now to on_chunk(data, len) in N byte chunks; returning false stops.
+  /// Returns false only on a read error.
+  template<size_t N = 64, typename F> bool read_available_chunks(F &&on_chunk) {
+    return this->read_available_chunks<N>(on_chunk, this->available());
+  }
+  /// Same, reading exactly count bytes; count must not exceed available().
+  template<size_t N = 64, typename F> bool read_available_chunks(F &&on_chunk, size_t count) {
+    static_assert(N > 0, "read buffer size must be non-zero");
+    uint8_t buf[N];
+    while (count > 0) {
+      const size_t len = std::min(count, N);
+      if (!this->read_array(buf, len)) {
+        return false;
+      }
+      count -= len;
+      if (!continue_after(on_chunk, static_cast<const uint8_t *>(buf), len)) {
+        break;
+      }
+    }
+    return true;
+  }
 
-  size_t write(uint8_t data) override { return this->parent_->write(data); }
-  int read() override { return this->parent_->read(); }
-  int peek() override { return this->parent_->peek(); }
+  /// Same as read_available_chunks(), calling on_byte(uint8_t) once per byte.
+  template<size_t N = 64, typename F> bool read_available(F &&on_byte) {
+    return this->read_available<N>(on_byte, this->available());
+  }
+  template<size_t N = 64, typename F> bool read_available(F &&on_byte, size_t count) {
+    return this->read_available_chunks<N>(
+        [&on_byte](const uint8_t *data, size_t len) {
+          for (const uint8_t *p = data; p != data + len; p++) {
+            if (!continue_after(on_byte, *p)) {
+              return false;
+            }
+          }
+          return true;
+        },
+        count);
+  }
+
+  /// Read and drop every byte waiting in the receive buffer.
+  void discard_available();
+
+  UARTFlushResult flush() { return this->parent_->flush(); }
+
+  // Compat APIs
+  int read() {
+    uint8_t data;
+    if (!this->read_byte(&data))
+      return -1;
+    return data;
+  }
+  size_t write(uint8_t data) {
+    this->write_byte(data);
+    return 1;
+  }
+  int peek() {
+    uint8_t data;
+    if (!this->peek_byte(&data))
+      return -1;
+    return data;
+  }
 
   /// Check that the configuration of the UART bus matches the provided values and otherwise print a warning
+  ESPDEPRECATED("Use uart.final_validate_device_schema() in Python instead. Removed in 2027.3.0", "2026.9.0")
   void check_uart_settings(uint32_t baud_rate, uint8_t stop_bits = 1,
                            UARTParityOptions parity = UART_CONFIG_PARITY_NONE, uint8_t data_bits = 8);
 
  protected:
+  /// Call f(args...) and return its result; a void callback always continues.
+  template<typename F, typename... A> static bool continue_after(F &f, A... args) {
+    using R = std::invoke_result_t<F &, A...>;
+    if constexpr (std::is_void_v<R>) {
+      f(args...);
+      return true;
+    } else {
+      static_assert(std::is_same_v<std::remove_cvref_t<R>, bool>, "callback must return void or bool");
+      return f(args...);
+    }
+  }
+
   UARTComponent *parent_{nullptr};
 };
 
-}  // namespace uart
-}  // namespace esphome
+}  // namespace esphome::uart

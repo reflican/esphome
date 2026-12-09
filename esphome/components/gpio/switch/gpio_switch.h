@@ -1,23 +1,18 @@
 #pragma once
 
 #include "esphome/core/component.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/switch/switch.h"
 
-namespace esphome {
-namespace gpio {
+namespace esphome::gpio {
 
-enum GPIOSwitchRestoreMode {
-  GPIO_SWITCH_RESTORE_DEFAULT_OFF,
-  GPIO_SWITCH_RESTORE_DEFAULT_ON,
-  GPIO_SWITCH_ALWAYS_OFF,
-  GPIO_SWITCH_ALWAYS_ON,
-};
-
-class GPIOSwitch : public switch_::Switch, public Component {
+class GPIOSwitch final : public switch_::Switch, public Component {
  public:
-  void set_pin(GPIOPin *pin) { pin_ = pin; }
+  // User provided, not "= default": `new(p) GPIOSwitch()` would zero-fill .bss that is already zero.
+  GPIOSwitch() {}
 
-  void set_restore_mode(GPIOSwitchRestoreMode restore_mode);
+  void set_pin(GPIOPin *pin) { pin_ = pin; }
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
@@ -25,17 +20,22 @@ class GPIOSwitch : public switch_::Switch, public Component {
 
   void setup() override;
   void dump_config() override;
-  void set_interlock(const std::vector<Switch *> &interlock);
+#ifdef USE_GPIO_SWITCH_INTERLOCK
+  /// Codegen only: the table must outlive this switch; it may list this switch, which is skipped.
+  void set_interlock(Switch *const *interlock, size_t count) {
+    this->interlock_ = ConstVector<Switch *>(interlock, count);
+  }
   void set_interlock_wait_time(uint32_t interlock_wait_time) { interlock_wait_time_ = interlock_wait_time; }
+#endif
 
  protected:
   void write_state(bool state) override;
 
-  GPIOPin *pin_;
-  GPIOSwitchRestoreMode restore_mode_{GPIO_SWITCH_RESTORE_DEFAULT_OFF};
-  std::vector<Switch *> interlock_;
+  GPIOPin *pin_{nullptr};
+#ifdef USE_GPIO_SWITCH_INTERLOCK
+  ConstVector<Switch *> interlock_;
   uint32_t interlock_wait_time_{0};
+#endif
 };
 
-}  // namespace gpio
-}  // namespace esphome
+}  // namespace esphome::gpio

@@ -1,1 +1,2 @@
-CODEOWNERS = ['@OttoWinter']
+CODEOWNERS = ["@OttoWinter"]
+DOMAIN = "bang_bang"

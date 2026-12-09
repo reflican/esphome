@@ -1,10 +1,15 @@
 #include "mcp23s17.h"
 #include "esphome/core/log.h"
 
-namespace esphome {
-namespace mcp23s17 {
+namespace esphome::mcp23s17 {
 
-static const char *TAG = "mcp23s17";
+ESPHOME_LOG_TAG(TAG, "mcp23s17");
+
+// IOCON register bits
+static constexpr uint8_t IOCON_SEQOP = 0x20;   // Sequential operation mode
+static constexpr uint8_t IOCON_MIRROR = 0x40;  // Mirror INTA/INTB pins
+static constexpr uint8_t IOCON_HAEN = 0x08;    // Hardware address enable
+static constexpr uint8_t IOCON_ODR = 0x04;     // Open-drain output for INT pin
 
 void MCP23S17::set_device_address(uint8_t device_addr) {
   if (device_addr != 0) {
@@ -13,87 +18,45 @@ void MCP23S17::set_device_address(uint8_t device_addr) {
 }
 
 void MCP23S17::setup() {
-  ESP_LOGCONFIG(TAG, "Setting up MCP23S17...");
   this->spi_setup();
 
+  // Enable HAEN (broadcast to addresses 0 and 4 since HAEN isn't active yet)
   this->enable();
-  uint8_t cmd = 0b01000000;
-  this->transfer_byte(cmd);
-  this->transfer_byte(0x18);
-  this->transfer_byte(0x0A);
-  this->transfer_byte(this->device_opcode_);
-  this->transfer_byte(0);
-  this->transfer_byte(0xFF);
-  this->transfer_byte(0xFF);
-
-  for (uint8_t i = 0; i < 20; i++) {
-    this->transfer_byte(0);
-  }
+  this->transfer_byte(0b01000000);
+  this->transfer_byte(mcp23x17_base::MCP23X17_IOCONA);
+  this->transfer_byte(IOCON_SEQOP | IOCON_HAEN);
   this->disable();
+
+  this->enable();
+  this->transfer_byte(0b01001000);
+  this->transfer_byte(mcp23x17_base::MCP23X17_IOCONA);
+  this->transfer_byte(IOCON_SEQOP | IOCON_HAEN);
+  this->disable();
+
+  // Read current output register state
+  this->read_reg(mcp23x17_base::MCP23X17_OLATA, &this->olat_a_);
+  this->read_reg(mcp23x17_base::MCP23X17_OLATB, &this->olat_b_);
+
+  uint8_t iocon_flags = IOCON_SEQOP | IOCON_HAEN;
+  if (this->open_drain_ints_) {
+    iocon_flags |= IOCON_ODR;
+  }
+  if (this->interrupt_pin_ != nullptr) {
+    // Mirror INTA/INTB so either pin fires for changes on any port
+    iocon_flags |= IOCON_MIRROR;
+  }
+  if (this->open_drain_ints_ || this->interrupt_pin_ != nullptr) {
+    this->write_reg(mcp23x17_base::MCP23X17_IOCONA, iocon_flags);
+    this->write_reg(mcp23x17_base::MCP23X17_IOCONB, iocon_flags);
+  }
+
+  this->setup_interrupt_pin_();
 }
 
 void MCP23S17::dump_config() {
   ESP_LOGCONFIG(TAG, "MCP23S17:");
   LOG_PIN("  CS Pin: ", this->cs_);
-}
-
-float MCP23S17::get_setup_priority() const { return setup_priority::HARDWARE; }
-
-bool MCP23S17::digital_read(uint8_t pin) {
-  uint8_t bit = pin % 8;
-  uint8_t reg_addr = pin < 8 ? MCP23S17_GPIOA : MCP23S17_GPIOB;
-  uint8_t value = 0;
-  this->read_reg(reg_addr, &value);
-  return value & (1 << bit);
-}
-
-void MCP23S17::digital_write(uint8_t pin, bool value) {
-  uint8_t reg_addr = pin < 8 ? MCP23S17_OLATA : MCP23S17_OLATB;
-  this->update_reg(pin, value, reg_addr);
-}
-
-void MCP23S17::pin_mode(uint8_t pin, uint8_t mode) {
-  uint8_t iodir = pin < 8 ? MCP23S17_IODIRA : MCP23S17_IODIRB;
-  uint8_t gppu = pin < 8 ? MCP23S17_GPPUA : MCP23S17_GPPUB;
-  switch (mode) {
-    case MCP23S17_INPUT:
-      this->update_reg(pin, true, iodir);
-      break;
-    case MCP23S17_INPUT_PULLUP:
-      this->update_reg(pin, true, iodir);
-      this->update_reg(pin, true, gppu);
-      break;
-    case MCP23S17_OUTPUT:
-      this->update_reg(pin, false, iodir);
-      break;
-    default:
-      break;
-  }
-}
-
-void MCP23S17::update_reg(uint8_t pin, bool pin_value, uint8_t reg_addr) {
-  uint8_t bit = pin % 8;
-  uint8_t reg_value = 0;
-  if (reg_addr == MCP23S17_OLATA) {
-    reg_value = this->olat_a_;
-  } else if (reg_addr == MCP23S17_OLATB) {
-    reg_value = this->olat_b_;
-  } else {
-    this->read_reg(reg_addr, &reg_value);
-  }
-
-  if (pin_value)
-    reg_value |= 1 << bit;
-  else
-    reg_value &= ~(1 << bit);
-
-  this->write_reg(reg_addr, reg_value);
-
-  if (reg_addr == MCP23S17_OLATA) {
-    this->olat_a_ = reg_value;
-  } else if (reg_addr == MCP23S17_OLATB) {
-    this->olat_b_ = reg_value;
-  }
+  LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
 }
 
 bool MCP23S17::read_reg(uint8_t reg, uint8_t *value) {
@@ -115,12 +78,4 @@ bool MCP23S17::write_reg(uint8_t reg, uint8_t value) {
   return true;
 }
 
-MCP23S17GPIOPin::MCP23S17GPIOPin(MCP23S17 *parent, uint8_t pin, uint8_t mode, bool inverted)
-    : GPIOPin(pin, mode, inverted), parent_(parent) {}
-void MCP23S17GPIOPin::setup() { this->pin_mode(this->mode_); }
-void MCP23S17GPIOPin::pin_mode(uint8_t mode) { this->parent_->pin_mode(this->pin_, mode); }
-bool MCP23S17GPIOPin::digital_read() { return this->parent_->digital_read(this->pin_) != this->inverted_; }
-void MCP23S17GPIOPin::digital_write(bool value) { this->parent_->digital_write(this->pin_, value != this->inverted_); }
-
-}  // namespace mcp23s17
-}  // namespace esphome
+}  // namespace esphome::mcp23s17

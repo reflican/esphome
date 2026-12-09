@@ -1,50 +1,167 @@
 #pragma once
 
-#include "esphome/core/component.h"
 #include "esphome/core/automation.h"
-#include "fan_state.h"
+#include "esphome/core/component.h"
+#include "fan.h"
 
-namespace esphome {
-namespace fan {
+namespace esphome::fan {
 
-template<typename... Ts> class TurnOnAction : public Action<Ts...> {
+template<typename... Ts> class CycleSpeedAction final : public Action<Ts...> {
  public:
-  explicit TurnOnAction(FanState *state) : state_(state) {}
+  explicit CycleSpeedAction(Fan *state) : state_(state) {}
 
-  TEMPLATABLE_VALUE(bool, oscillating)
-  TEMPLATABLE_VALUE(FanSpeed, speed)
+  TEMPLATABLE_VALUE(bool, no_off_cycle)
 
-  void play(Ts... x) override {
-    auto call = this->state_->turn_on();
-    if (this->oscillating_.has_value()) {
-      call.set_oscillating(this->oscillating_.value(x...));
+  void play(const Ts &...x) override {
+    // check to see if fan supports speeds and is on
+    if (this->state_->get_traits().supported_speed_count()) {
+      if (this->state_->state) {
+        int speed = this->state_->speed + 1;
+        int supported_speed_count = this->state_->get_traits().supported_speed_count();
+        bool off_speed_cycle = no_off_cycle_.value(x...);
+        if (speed > supported_speed_count && off_speed_cycle) {
+          // was running at max speed, off speed cycle enabled, so turn off
+          speed = 1;
+          auto call = this->state_->turn_off();
+          call.set_speed(speed);
+          call.perform();
+        } else if (speed > supported_speed_count && !off_speed_cycle) {
+          // was running at max speed, off speed cycle disabled, so set to lowest speed
+          auto call = this->state_->turn_on();
+          call.set_speed(1);
+          call.perform();
+        } else {
+          auto call = this->state_->turn_on();
+          call.set_speed(speed);
+          call.perform();
+        }
+      } else {
+        // fan was off, so set speed to 1
+        auto call = this->state_->turn_on();
+        call.set_speed(1);
+        call.perform();
+      }
+    } else {
+      // fan doesn't support speed counts, so toggle
+      this->state_->toggle().perform();
     }
-    if (this->speed_.has_value()) {
-      call.set_speed(this->speed_.value(x...));
-    }
-    call.perform();
   }
 
-  FanState *state_;
+  Fan *state_;
 };
 
-template<typename... Ts> class TurnOffAction : public Action<Ts...> {
+class FanTurnOnTrigger final : public Trigger<> {
  public:
-  explicit TurnOffAction(FanState *state) : state_(state) {}
+  FanTurnOnTrigger(Fan *state) : fan_(state) {
+    state->add_on_state_callback([this]() {
+      auto is_on = this->fan_->state;
+      auto should_trigger = is_on && !this->last_on_;
+      this->last_on_ = is_on;
+      if (should_trigger) {
+        this->trigger();
+      }
+    });
+    this->last_on_ = state->state;
+  }
 
-  void play(Ts... x) override { this->state_->turn_off().perform(); }
-
-  FanState *state_;
+ protected:
+  Fan *fan_;
+  bool last_on_;
 };
 
-template<typename... Ts> class ToggleAction : public Action<Ts...> {
+class FanTurnOffTrigger final : public Trigger<> {
  public:
-  explicit ToggleAction(FanState *state) : state_(state) {}
+  FanTurnOffTrigger(Fan *state) : fan_(state) {
+    state->add_on_state_callback([this]() {
+      auto is_on = this->fan_->state;
+      auto should_trigger = !is_on && this->last_on_;
+      this->last_on_ = is_on;
+      if (should_trigger) {
+        this->trigger();
+      }
+    });
+    this->last_on_ = state->state;
+  }
 
-  void play(Ts... x) override { this->state_->toggle().perform(); }
-
-  FanState *state_;
+ protected:
+  Fan *fan_;
+  bool last_on_;
 };
 
-}  // namespace fan
-}  // namespace esphome
+class FanDirectionSetTrigger final : public Trigger<FanDirection> {
+ public:
+  FanDirectionSetTrigger(Fan *state) : fan_(state) {
+    state->add_on_state_callback([this]() {
+      auto direction = this->fan_->direction;
+      auto should_trigger = direction != this->last_direction_;
+      this->last_direction_ = direction;
+      if (should_trigger) {
+        this->trigger(direction);
+      }
+    });
+    this->last_direction_ = state->direction;
+  }
+
+ protected:
+  Fan *fan_;
+  FanDirection last_direction_;
+};
+
+class FanOscillatingSetTrigger final : public Trigger<bool> {
+ public:
+  FanOscillatingSetTrigger(Fan *state) : fan_(state) {
+    state->add_on_state_callback([this]() {
+      auto oscillating = this->fan_->oscillating;
+      auto should_trigger = oscillating != this->last_oscillating_;
+      this->last_oscillating_ = oscillating;
+      if (should_trigger) {
+        this->trigger(oscillating);
+      }
+    });
+    this->last_oscillating_ = state->oscillating;
+  }
+
+ protected:
+  Fan *fan_;
+  bool last_oscillating_;
+};
+
+class FanSpeedSetTrigger final : public Trigger<int> {
+ public:
+  FanSpeedSetTrigger(Fan *state) : fan_(state) {
+    state->add_on_state_callback([this]() {
+      auto speed = this->fan_->speed;
+      auto should_trigger = speed != this->last_speed_;
+      this->last_speed_ = speed;
+      if (should_trigger) {
+        this->trigger(speed);
+      }
+    });
+    this->last_speed_ = state->speed;
+  }
+
+ protected:
+  Fan *fan_;
+  int last_speed_;
+};
+
+class FanPresetSetTrigger final : public Trigger<StringRef> {
+ public:
+  FanPresetSetTrigger(Fan *state) : fan_(state) {
+    state->add_on_state_callback([this]() {
+      auto preset_mode = this->fan_->get_preset_mode();
+      auto should_trigger = preset_mode != this->last_preset_mode_;
+      this->last_preset_mode_ = preset_mode;
+      if (should_trigger) {
+        this->trigger(preset_mode);
+      }
+    });
+    this->last_preset_mode_ = state->get_preset_mode();
+  }
+
+ protected:
+  Fan *fan_;
+  StringRef last_preset_mode_{};
+};
+
+}  // namespace esphome::fan

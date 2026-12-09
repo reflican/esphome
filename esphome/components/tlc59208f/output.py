@@ -1,24 +1,32 @@
 import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components import output
+import esphome.config_validation as cv
 from esphome.const import CONF_CHANNEL, CONF_ID
-from . import TLC59208FOutput, tlc59208f_ns
+from esphome.types import ConfigType
 
-DEPENDENCIES = ['tlc59208f']
+from . import TLC59208FOutput
 
-TLC59208FChannel = tlc59208f_ns.class_('TLC59208FChannel', output.FloatOutput)
-CONF_TLC59208F_ID = 'tlc59208f_id'
+DEPENDENCIES = ["tlc59208f"]
 
-CONFIG_SCHEMA = output.FLOAT_OUTPUT_SCHEMA.extend({
-    cv.Required(CONF_ID): cv.declare_id(TLC59208FChannel),
-    cv.GenerateID(CONF_TLC59208F_ID): cv.use_id(TLC59208FOutput),
+CONF_TLC59208F_ID = "tlc59208f_id"
 
-    cv.Required(CONF_CHANNEL): cv.int_range(min=0, max=7),
-})
+CONFIG_SCHEMA = output.FLOAT_OUTPUT_SCHEMA.extend(
+    {
+        cv.Required(CONF_ID): cv.declare_id(output.ApplyFloatOutput),
+        cv.GenerateID(CONF_TLC59208F_ID): cv.use_id(TLC59208FOutput),
+        cv.Required(CONF_CHANNEL): cv.int_range(min=0, max=7),
+    }
+)
 
 
-def to_code(config):
-    paren = yield cg.get_variable(config[CONF_TLC59208F_ID])
-    rhs = paren.create_channel(config[CONF_CHANNEL])
-    var = cg.Pvariable(config[CONF_ID], rhs)
-    yield output.register_output(var, config)
+FINAL_VALIDATE_SCHEMA = output.final_validate_unique_channel(
+    platform="tlc59208f", hub_key=CONF_TLC59208F_ID
+)
+
+
+async def to_code(config: ConfigType) -> None:
+    hub = await cg.get_variable(config[CONF_TLC59208F_ID])
+    await output.sub_float_outputs(config, parent=hub).create(
+        config, None, config[CONF_CHANNEL], apply="write_channel(index, state)"
+    )
+    cg.add(hub.register_channel(config[CONF_CHANNEL]))

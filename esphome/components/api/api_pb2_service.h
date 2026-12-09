@@ -1,185 +1,261 @@
 // This file was automatically generated with a tool.
-// See scripts/api_protobuf/api_protobuf.py
+// See script/api_protobuf/api_protobuf.py
 #pragma once
 
-#include "api_pb2.h"
 #include "esphome/core/defines.h"
 
-namespace esphome {
-namespace api {
+#include "api_pb2.h"
 
-class APIServerConnectionBase : public ProtoService {
+namespace esphome::api {
+
+class APIServerConnectionBase {
  public:
-  virtual void on_hello_request(const HelloRequest &value){};
-  bool send_hello_response(const HelloResponse &msg);
-  virtual void on_connect_request(const ConnectRequest &value){};
-  bool send_connect_response(const ConnectResponse &msg);
-  bool send_disconnect_request(const DisconnectRequest &msg);
-  virtual void on_disconnect_request(const DisconnectRequest &value){};
-  bool send_disconnect_response(const DisconnectResponse &msg);
-  virtual void on_disconnect_response(const DisconnectResponse &value){};
-  bool send_ping_request(const PingRequest &msg);
-  virtual void on_ping_request(const PingRequest &value){};
-  bool send_ping_response(const PingResponse &msg);
-  virtual void on_ping_response(const PingResponse &value){};
-  virtual void on_device_info_request(const DeviceInfoRequest &value){};
-  bool send_device_info_response(const DeviceInfoResponse &msg);
-  virtual void on_list_entities_request(const ListEntitiesRequest &value){};
-  bool send_list_entities_done_response(const ListEntitiesDoneResponse &msg);
-  virtual void on_subscribe_states_request(const SubscribeStatesRequest &value){};
-#ifdef USE_BINARY_SENSOR
-  bool send_list_entities_binary_sensor_response(const ListEntitiesBinarySensorResponse &msg);
-#endif
-#ifdef USE_BINARY_SENSOR
-  bool send_binary_sensor_state_response(const BinarySensorStateResponse &msg);
-#endif
-#ifdef USE_COVER
-  bool send_list_entities_cover_response(const ListEntitiesCoverResponse &msg);
-#endif
-#ifdef USE_COVER
-  bool send_cover_state_response(const CoverStateResponse &msg);
-#endif
-#ifdef USE_COVER
-  virtual void on_cover_command_request(const CoverCommandRequest &value){};
-#endif
-#ifdef USE_FAN
-  bool send_list_entities_fan_response(const ListEntitiesFanResponse &msg);
-#endif
-#ifdef USE_FAN
-  bool send_fan_state_response(const FanStateResponse &msg);
-#endif
-#ifdef USE_FAN
-  virtual void on_fan_command_request(const FanCommandRequest &value){};
-#endif
-#ifdef USE_LIGHT
-  bool send_list_entities_light_response(const ListEntitiesLightResponse &msg);
-#endif
-#ifdef USE_LIGHT
-  bool send_light_state_response(const LightStateResponse &msg);
-#endif
-#ifdef USE_LIGHT
-  virtual void on_light_command_request(const LightCommandRequest &value){};
-#endif
-#ifdef USE_SENSOR
-  bool send_list_entities_sensor_response(const ListEntitiesSensorResponse &msg);
-#endif
-#ifdef USE_SENSOR
-  bool send_sensor_state_response(const SensorStateResponse &msg);
-#endif
-#ifdef USE_SWITCH
-  bool send_list_entities_switch_response(const ListEntitiesSwitchResponse &msg);
-#endif
-#ifdef USE_SWITCH
-  bool send_switch_state_response(const SwitchStateResponse &msg);
-#endif
-#ifdef USE_SWITCH
-  virtual void on_switch_command_request(const SwitchCommandRequest &value){};
-#endif
-#ifdef USE_TEXT_SENSOR
-  bool send_list_entities_text_sensor_response(const ListEntitiesTextSensorResponse &msg);
-#endif
-#ifdef USE_TEXT_SENSOR
-  bool send_text_sensor_state_response(const TextSensorStateResponse &msg);
-#endif
-  virtual void on_subscribe_logs_request(const SubscribeLogsRequest &value){};
-  bool send_subscribe_logs_response(const SubscribeLogsResponse &msg);
-  virtual void on_subscribe_homeassistant_services_request(const SubscribeHomeassistantServicesRequest &value){};
-  bool send_homeassistant_service_response(const HomeassistantServiceResponse &msg);
-  virtual void on_subscribe_home_assistant_states_request(const SubscribeHomeAssistantStatesRequest &value){};
-  bool send_subscribe_home_assistant_state_response(const SubscribeHomeAssistantStateResponse &msg);
-  virtual void on_home_assistant_state_response(const HomeAssistantStateResponse &value){};
-  bool send_get_time_request(const GetTimeRequest &msg);
-  virtual void on_get_time_request(const GetTimeRequest &value){};
-  bool send_get_time_response(const GetTimeResponse &msg);
-  virtual void on_get_time_response(const GetTimeResponse &value){};
-  bool send_list_entities_services_response(const ListEntitiesServicesResponse &msg);
-  virtual void on_execute_service_request(const ExecuteServiceRequest &value){};
-#ifdef USE_ESP32_CAMERA
-  bool send_list_entities_camera_response(const ListEntitiesCameraResponse &msg);
-#endif
-#ifdef USE_ESP32_CAMERA
-  bool send_camera_image_response(const CameraImageResponse &msg);
-#endif
-#ifdef USE_ESP32_CAMERA
-  virtual void on_camera_image_request(const CameraImageRequest &value){};
-#endif
-#ifdef USE_CLIMATE
-  bool send_list_entities_climate_response(const ListEntitiesClimateResponse &msg);
-#endif
-#ifdef USE_CLIMATE
-  bool send_climate_state_response(const ClimateStateResponse &msg);
-#endif
-#ifdef USE_CLIMATE
-  virtual void on_climate_command_request(const ClimateCommandRequest &value){};
-#endif
+#ifdef HAS_PROTO_MESSAGE_DUMP
  protected:
-  bool read_message(uint32_t msg_size, uint32_t msg_type, uint8_t *msg_data) override;
+  void log_send_message_(const LogString *name, const char *dump);
+  void log_receive_message_(const LogString *name, const ProtoMessage &msg);
+  void log_receive_message_(const LogString *name);
+
+ public:
+#endif
+
+  void on_hello_request(const HelloRequest &value) {};
+
+  void on_disconnect_request(const DisconnectRequest &value) {};
+  void on_disconnect_response() {};
+  void on_ping_request() {};
+  void on_ping_response() {};
+  void on_device_info_request() {};
+
+  void on_device_capabilities_request() {};
+
+#ifdef USE_API_WIZARD
+  void on_device_wizard_request() {};
+#endif
+
+#ifdef USE_API_WIZARD_INPUTS
+  void on_wizard_input_set_request(const WizardInputSetRequest &value) {};
+#endif
+  void on_list_entities_request() {};
+
+  void on_subscribe_states_request() {};
+
+#ifdef USE_COVER
+  void on_cover_command_request(const CoverCommandRequest &value) {};
+#endif
+
+#ifdef USE_FAN
+  void on_fan_command_request(const FanCommandRequest &value) {};
+#endif
+
+#ifdef USE_LIGHT
+  void on_light_command_request(const LightCommandRequest &value) {};
+#endif
+
+#ifdef USE_SWITCH
+  void on_switch_command_request(const SwitchCommandRequest &value) {};
+#endif
+
+  void on_subscribe_logs_request(const SubscribeLogsRequest &value) {};
+
+#ifdef USE_API_NOISE
+  void on_noise_encryption_set_key_request(const NoiseEncryptionSetKeyRequest &value) {};
+#endif
+
+#ifdef USE_API_HOMEASSISTANT_SERVICES
+  void on_subscribe_homeassistant_services_request() {};
+#endif
+
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  void on_homeassistant_action_response(const HomeassistantActionResponse &value) {};
+#endif
+#ifdef USE_API_HOMEASSISTANT_STATES
+  void on_subscribe_home_assistant_states_request() {};
+#endif
+
+#ifdef USE_API_HOMEASSISTANT_STATES
+  void on_home_assistant_state_response(const HomeAssistantStateResponse &value) {};
+#endif
+
+  void on_get_time_response(const GetTimeResponse &value) {};
+
+#ifdef USE_API_USER_DEFINED_ACTIONS
+  void on_execute_service_request(const ExecuteServiceRequest &value) {};
+#endif
+
+#ifdef USE_CAMERA
+  void on_camera_image_request(const CameraImageRequest &value) {};
+#endif
+
+#ifdef USE_CLIMATE
+  void on_climate_command_request(const ClimateCommandRequest &value) {};
+#endif
+
+#ifdef USE_WATER_HEATER
+  void on_water_heater_command_request(const WaterHeaterCommandRequest &value) {};
+#endif
+
+#ifdef USE_NUMBER
+  void on_number_command_request(const NumberCommandRequest &value) {};
+#endif
+
+#ifdef USE_SELECT
+  void on_select_command_request(const SelectCommandRequest &value) {};
+#endif
+
+#ifdef USE_SIREN
+  void on_siren_command_request(const SirenCommandRequest &value) {};
+#endif
+
+#ifdef USE_LOCK
+  void on_lock_command_request(const LockCommandRequest &value) {};
+#endif
+
+#ifdef USE_BUTTON
+  void on_button_command_request(const ButtonCommandRequest &value) {};
+#endif
+
+#ifdef USE_MEDIA_PLAYER
+  void on_media_player_command_request(const MediaPlayerCommandRequest &value) {};
+#endif
+#ifdef USE_BLUETOOTH_PROXY
+  void on_subscribe_bluetooth_le_advertisements_request(const SubscribeBluetoothLEAdvertisementsRequest &value) {};
+#endif
+
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_bluetooth_device_request(const BluetoothDeviceRequest &value) {};
+#endif
+
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_bluetooth_gatt_get_services_request(const BluetoothGATTGetServicesRequest &value) {};
+#endif
+
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_bluetooth_gatt_read_request(const BluetoothGATTReadRequest &value) {};
+#endif
+
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_bluetooth_gatt_write_request(const BluetoothGATTWriteRequest &value) {};
+#endif
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_bluetooth_gatt_read_descriptor_request(const BluetoothGATTReadDescriptorRequest &value) {};
+#endif
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_bluetooth_gatt_write_descriptor_request(const BluetoothGATTWriteDescriptorRequest &value) {};
+#endif
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_bluetooth_gatt_notify_request(const BluetoothGATTNotifyRequest &value) {};
+#endif
+
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_subscribe_bluetooth_connections_free_request() {};
+#endif
+
+#ifdef USE_BLUETOOTH_PROXY
+  void on_unsubscribe_bluetooth_le_advertisements_request() {};
+#endif
+
+#ifdef USE_BLUETOOTH_PROXY
+  void on_bluetooth_scanner_set_mode_request(const BluetoothScannerSetModeRequest &value) {};
+#endif
+#ifdef USE_VOICE_ASSISTANT
+  void on_subscribe_voice_assistant_request(const SubscribeVoiceAssistantRequest &value) {};
+#endif
+
+#ifdef USE_VOICE_ASSISTANT
+  void on_voice_assistant_response(const VoiceAssistantResponse &value) {};
+#endif
+#ifdef USE_VOICE_ASSISTANT
+  void on_voice_assistant_event_response(const VoiceAssistantEventResponse &value) {};
+#endif
+#ifdef USE_VOICE_ASSISTANT
+  void on_voice_assistant_audio(const VoiceAssistantAudio &value) {};
+#endif
+#ifdef USE_VOICE_ASSISTANT
+  void on_voice_assistant_timer_event_response(const VoiceAssistantTimerEventResponse &value) {};
+#endif
+#ifdef USE_VOICE_ASSISTANT
+  void on_voice_assistant_announce_request(const VoiceAssistantAnnounceRequest &value) {};
+#endif
+
+#ifdef USE_VOICE_ASSISTANT
+  void on_voice_assistant_configuration_request(const VoiceAssistantConfigurationRequest &value) {};
+#endif
+
+#ifdef USE_VOICE_ASSISTANT
+  void on_voice_assistant_set_configuration(const VoiceAssistantSetConfiguration &value) {};
+#endif
+
+#ifdef USE_ALARM_CONTROL_PANEL
+  void on_alarm_control_panel_command_request(const AlarmControlPanelCommandRequest &value) {};
+#endif
+
+#ifdef USE_TEXT
+  void on_text_command_request(const TextCommandRequest &value) {};
+#endif
+
+#ifdef USE_DATETIME_DATE
+  void on_date_command_request(const DateCommandRequest &value) {};
+#endif
+
+#ifdef USE_DATETIME_TIME
+  void on_time_command_request(const TimeCommandRequest &value) {};
+#endif
+
+#ifdef USE_VALVE
+  void on_valve_command_request(const ValveCommandRequest &value) {};
+#endif
+
+#ifdef USE_DATETIME_DATETIME
+  void on_date_time_command_request(const DateTimeCommandRequest &value) {};
+#endif
+
+#ifdef USE_UPDATE
+  void on_update_command_request(const UpdateCommandRequest &value) {};
+#endif
+#ifdef USE_ZWAVE_PROXY
+  void on_z_wave_proxy_frame(const ZWaveProxyFrame &value) {};
+#endif
+#ifdef USE_ZWAVE_PROXY
+  void on_z_wave_proxy_request(const ZWaveProxyRequest &value) {};
+#endif
+
+#ifdef USE_IR_RF
+  void on_infrared_rf_transmit_raw_timings_request(const InfraredRFTransmitRawTimingsRequest &value) {};
+#endif
+
+#ifdef USE_SERIAL_PROXY
+  void on_serial_proxy_configure_request(const SerialProxyConfigureRequest &value) {};
+#endif
+
+#ifdef USE_SERIAL_PROXY
+  void on_serial_proxy_write_request(const SerialProxyWriteRequest &value) {};
+#endif
+#ifdef USE_SERIAL_PROXY
+  void on_serial_proxy_set_modem_pins_request(const SerialProxySetModemPinsRequest &value) {};
+#endif
+#ifdef USE_SERIAL_PROXY
+  void on_serial_proxy_get_modem_pins_request(const SerialProxyGetModemPinsRequest &value) {};
+#endif
+
+#ifdef USE_SERIAL_PROXY
+  void on_serial_proxy_request(const SerialProxyRequest &value) {};
+#endif
+
+#ifdef USE_SERIAL_PROXY
+  void on_serial_proxy_set_mode_request(const SerialProxySetModeRequest &value) {};
+#endif
+#ifdef USE_SERIAL_PROXY
+  void on_subscribe_serial_proxy_identity_request() {};
+#endif
+
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+  void on_bluetooth_set_connection_params_request(const BluetoothSetConnectionParamsRequest &value) {};
+#endif
+
+#ifdef USE_SENDSPIN
+  void on_sendspin_pairing_token_request() {};
+#endif
 };
 
-class APIServerConnection : public APIServerConnectionBase {
- public:
-  virtual HelloResponse hello(const HelloRequest &msg) = 0;
-  virtual ConnectResponse connect(const ConnectRequest &msg) = 0;
-  virtual DisconnectResponse disconnect(const DisconnectRequest &msg) = 0;
-  virtual PingResponse ping(const PingRequest &msg) = 0;
-  virtual DeviceInfoResponse device_info(const DeviceInfoRequest &msg) = 0;
-  virtual void list_entities(const ListEntitiesRequest &msg) = 0;
-  virtual void subscribe_states(const SubscribeStatesRequest &msg) = 0;
-  virtual void subscribe_logs(const SubscribeLogsRequest &msg) = 0;
-  virtual void subscribe_homeassistant_services(const SubscribeHomeassistantServicesRequest &msg) = 0;
-  virtual void subscribe_home_assistant_states(const SubscribeHomeAssistantStatesRequest &msg) = 0;
-  virtual GetTimeResponse get_time(const GetTimeRequest &msg) = 0;
-  virtual void execute_service(const ExecuteServiceRequest &msg) = 0;
-#ifdef USE_COVER
-  virtual void cover_command(const CoverCommandRequest &msg) = 0;
-#endif
-#ifdef USE_FAN
-  virtual void fan_command(const FanCommandRequest &msg) = 0;
-#endif
-#ifdef USE_LIGHT
-  virtual void light_command(const LightCommandRequest &msg) = 0;
-#endif
-#ifdef USE_SWITCH
-  virtual void switch_command(const SwitchCommandRequest &msg) = 0;
-#endif
-#ifdef USE_ESP32_CAMERA
-  virtual void camera_image(const CameraImageRequest &msg) = 0;
-#endif
-#ifdef USE_CLIMATE
-  virtual void climate_command(const ClimateCommandRequest &msg) = 0;
-#endif
- protected:
-  void on_hello_request(const HelloRequest &msg) override;
-  void on_connect_request(const ConnectRequest &msg) override;
-  void on_disconnect_request(const DisconnectRequest &msg) override;
-  void on_ping_request(const PingRequest &msg) override;
-  void on_device_info_request(const DeviceInfoRequest &msg) override;
-  void on_list_entities_request(const ListEntitiesRequest &msg) override;
-  void on_subscribe_states_request(const SubscribeStatesRequest &msg) override;
-  void on_subscribe_logs_request(const SubscribeLogsRequest &msg) override;
-  void on_subscribe_homeassistant_services_request(const SubscribeHomeassistantServicesRequest &msg) override;
-  void on_subscribe_home_assistant_states_request(const SubscribeHomeAssistantStatesRequest &msg) override;
-  void on_get_time_request(const GetTimeRequest &msg) override;
-  void on_execute_service_request(const ExecuteServiceRequest &msg) override;
-#ifdef USE_COVER
-  void on_cover_command_request(const CoverCommandRequest &msg) override;
-#endif
-#ifdef USE_FAN
-  void on_fan_command_request(const FanCommandRequest &msg) override;
-#endif
-#ifdef USE_LIGHT
-  void on_light_command_request(const LightCommandRequest &msg) override;
-#endif
-#ifdef USE_SWITCH
-  void on_switch_command_request(const SwitchCommandRequest &msg) override;
-#endif
-#ifdef USE_ESP32_CAMERA
-  void on_camera_image_request(const CameraImageRequest &msg) override;
-#endif
-#ifdef USE_CLIMATE
-  void on_climate_command_request(const ClimateCommandRequest &msg) override;
-#endif
-};
-
-}  // namespace api
-}  // namespace esphome
+}  // namespace esphome::api
